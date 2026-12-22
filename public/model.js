@@ -15,10 +15,12 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = THREE.NeutralToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   host.append(renderer.domElement);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(38, 1, .01, 1e6);
-  scene.add(new THREE.HemisphereLight('#ffffff', '#77726a', 2.1));
-  const sun = new THREE.DirectionalLight('#ffffff', 2.1); sun.position.set(3, 5, 4); scene.add(sun);
+  scene.add(new THREE.HemisphereLight('#ffffff', '#5a5866', 1.5));
+  const sun = new THREE.DirectionalLight('#fff6ea', 2.7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 4; scene.add(sun, sun.target);
+  const rim = new THREE.DirectionalLight('#dfe8ff', 1.5); rim.position.set(-4, 2.5, -5); scene.add(rim); // picks the edges out from behind
 
   const loader = new THREE.TextureLoader();
   const maps = meta.textures.map(t => { const x = loader.load(t.src, () => go()); x.flipY = t.flipY; x.colorSpace = THREE.SRGBColorSpace; if (t.wrap) x.wrapS = x.wrapT = THREE.RepeatWrapping; x.repeat.set(...t.repeat); x.offset.set(...t.offset); x.anisotropy = 4; return x; });
@@ -40,7 +42,7 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
     let mesh;
     if (p.inst) { const m = f32(p.inst), t = new THREE.Matrix4(), ok = []; for (let k = 0; k < p.instances; k++) { const s = m.subarray(k * 16, k * 16 + 16); if (fine(s)) ok.push(s); } if (!ok.length) { broken++; continue; } mesh = new THREE.InstancedMesh(g, mat, ok.length); ok.forEach((s, k) => mesh.setMatrixAt(k, t.fromArray(s))); mesh.computeBoundingBox(); }
     else mesh = new THREE.Mesh(g, mat);
-    mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(p.matrix); mesh.userData.i = i;
+    mesh.castShadow = mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(p.matrix); mesh.userData.i = i;
     const holder = new THREE.Group(); holder.add(mesh); scene.add(holder);
     const box = (p.inst ? mesh.boundingBox : g.boundingBox).clone().applyMatrix4(mesh.matrix), dim = box.getSize(V());
     pieces.push({ ...p, i, guess, mesh, holder, mat, box, dim, centre: box.getCenter(V()), size: dim.length(), to: V(), base: p.opacity, shown: true });
@@ -79,8 +81,9 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
     const cut = use.length > 30 ? .05 : 0, lo = [], hi = [];
     for (const k of ['x', 'y', 'z']) { const a = use.map(p => p.box.min[k] + p.to[k] * e).sort((x, y) => x - y), b = use.map(p => p.box.max[k] + p.to[k] * e).sort((x, y) => x - y); lo.push(a[Math.floor(a.length * cut)]); hi.push(b[Math.ceil(b.length * (1 - cut)) - 1]); }
     const a = V(...lo), b = V(...hi), t = a.clone().add(b).multiplyScalar(.5), r = Math.max(a.distanceTo(b) / 2, 1e-6), half = camera.fov / 2 * Math.PI / 180;
-    const d = r / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))) * (use.length > 30 ? .82 : .95);
+    const d = r / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))) * (use.length > 30 ? .88 : .97);
     camera.near = d / 2000; camera.far = d * 200; camera.updateProjectionMatrix(); R = r * 2;
+    sun.target.position.copy(t); sun.position.copy(t).add(V(3, 5, 4).normalize().multiplyScalar(r * 3)); const sc = sun.shadow.camera; sc.left = sc.bottom = -r * 1.1; sc.right = sc.top = r * 1.1; sc.near = r; sc.far = r * 5; sc.updateProjectionMatrix(); sun.shadow.normalBias = r * .004;
     const from = now ? dir : camera.position.clone().sub(controls.target).normalize(), pos = t.clone().addScaledVector(from, d);
     if (now) { camera.position.copy(pos); controls.target.copy(t); controls.update(); aim.target = aim.pos = null; } else { aim.target = t; aim.pos = pos; }
   }

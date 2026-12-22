@@ -82,7 +82,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/quit' && HOST === '127.0.0.1' && req.headers['x-teardown'] === 'quit' && !req.headers.origin) { res.end('bye'); console.log('A newer copy is starting, so this one is closing.'); setTimeout(() => process.exit(0), 200); return; }
     if (req.method !== 'GET') return res.writeHead(405).end();
     if (p === '/api/sites') return await gallery(res);
-    const shot = p.match(/^\/data\/([a-f0-9]{16}|sample|unstack|probe)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg)$/);
+    const shot = p.match(/^\/data\/([a-f0-9]{16}|sample|unstack|probe)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg|thumb\.jpg)$/);
     const file = shot ? path.join(DATA, shot[1], shot[2]) : VENDOR[p] ? path.join(root, 'node_modules', VENDOR[p]) : { '/': 'index.html', '/app.js': 'app.js', '/model.js': 'model.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg', '/preview.jpg': 'preview.jpg' }[p] && path.join(root, 'public', p === '/' ? 'index.html' : p.slice(1));
     if (!file || !(await stat(file).catch(() => null))) return res.writeHead(404).end('Not found');
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(await readFile(file));

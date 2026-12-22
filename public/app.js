@@ -1,5 +1,6 @@
 /* The stage: turns a captured site (site.json plus one photo per layer) into slabs you can pull apart. */
 const $ = s => document.querySelector(s), stage = $('#stage'), scene = $('#scene'), side = $('#side'), tip = $('#tip'), pull = $('#pull'), boom = $('#boom'), note = $('#note');
+let DARK = .8; { const m = matchMedia('(prefers-color-scheme:dark)'), f = () => { DARK = m.matches ? .8 : .42; }; f(); m.addEventListener('change', f); }
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 let parts = [], site = null, siteId = '', sites = [], veil, mode = null;
@@ -18,23 +19,51 @@ function paint(c, l, p, s) {
 const photo = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 function edgeColour(c) { try { const d = c.getContext('2d').getImageData(c.width >> 1, c.height - 2, 1, 1).data; return `rgb(${[0, 1, 2].map(k => Math.round(d[k] * .78)).join(',')})`; } catch { return '#888'; } }
 let turn = 0; // clicking quickly from site to site: only the last one asked for is shown
+/* The room takes the site's own colour, the way a photographer picks backdrop paper to suit the product.
+   Finds the strongest hue on the page; a black-and-white site leaves the room neutral. */
+function roomColour(l, W, H) {
+  const c = document.createElement('canvas'); c.width = 40; c.height = Math.max(8, Math.min(200, Math.round(40 * H / W)));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  l.imgs.forEach((img, i) => { const k = 40 / img.naturalWidth; g.drawImage(img, 0, i ? i * l.h * 40 / W : 0, 40, img.naturalHeight * k); });
+  let d; try { d = g.getImageData(0, 0, c.width, c.height).data; } catch { return; }
+  const bins = Array.from({ length: 24 }, () => [0, 0, 0]), lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; let all = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = lin(d[i]), q = lin(d[i + 1]), b = lin(d[i + 2]), L = Math.cbrt(.4122 * r + .5363 * q + .0515 * b), M = Math.cbrt(.2119 * r + .6807 * q + .1074 * b), S = Math.cbrt(.0883 * r + .2817 * q + .63 * b);
+    const A = 1.978 * L - 2.4286 * M + .4506 * S, B = .0259 * L + .7828 * M - .8087 * S, C = Math.hypot(A, B); if (C < .035) continue;
+    const n = Math.floor(((Math.atan2(B, A) / Math.PI * 180 + 360) % 360) / 15), row = Math.floor(i / 160) * W / 40, w = Math.min(C, .1) * (row < 900 ? 3 : 1); /* the top of a site sets its mood */ bins[n][0] += w; bins[n][1] += A * w; bins[n][2] += B * w; all += w;
+  }
+  const best = bins.reduce((a, b) => b[0] > a[0] ? b : a), root = document.documentElement.style;
+  if (all) root.setProperty('--hue', Math.round((Math.atan2(best[2], best[1]) / Math.PI * 180 + 360) % 360));
+  root.setProperty('--tint', Math.min(1, (all / (d.length / 4) * 22) ** .6).toFixed(2));
+}
+/* Soft shadows are drawn once, small, and stretched. Blurring them live would slow every frame down. */
+function softShadow(cls, w, h, radius, blur, ink) {
+  const pad = blur * 1.6, k = 1 / Math.max(4, blur / 4), c = document.createElement('canvas'); c.width = Math.ceil((w + pad * 2) * k); c.height = Math.ceil((h + pad * 2) * k); c.className = cls;
+  c.style.cssText = `left:${-pad}px;top:${-pad}px;width:${w + pad * 2}px;height:${h + pad * 2}px`;
+  const g = c.getContext('2d'), far = c.width + 50; g.shadowColor = ink; g.shadowBlur = blur * k * 2; g.shadowOffsetX = far; g.fillStyle = '#000'; g.beginPath();
+  const x = pad * k - far, y = pad * k, r = Math.min(radius, w / 2, h / 2) * k; g.roundRect ? g.roundRect(x, y, w * k, h * k, r) : g.rect(x, y, w * k, h * k); g.fill(); scene.append(c); return c;
+}
 async function open(id, burst = true) {
   const my = ++turn;
   const data = await (await fetch(urlOf(id, 'site.json'))).json(), v = mine.has(id) ? '' : '?' + data.made;
   const [l0, l1, l2, over, under] = await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data)));
   if (my !== turn) return false;
-  scene.replaceChildren(); site = data; siteId = id; sel = hot = null;
+  scene.replaceChildren(); roomColour(l2, data.width, data.height); site = data; siteId = id; sel = hot = null;
   if (!sites.some(s => s.id === id)) sites.push({ id, title: new URL(data.url).hostname.replace(/^www\./, ''), parts: data.parts.length });
   parts = data.parts.map((d, i) => ({ ...d, y0: d.y, i, kids: [], cx: d.x + d.w / 2 - data.width / 2, cy: d.y + d.h / 2 - data.height / 2 }));
   for (const p of parts) { p.parent = p.parent < 0 ? null : parts[p.parent]; p.parent?.kids.push(p); }
+  let drops = 0;
   parts.forEach((p, i) => {
-    if (!p.depth) { p.shadow = div('shadow', scene, `width:${p.w}px;height:${p.h}px`); p.tag = div('tag', scene); p.tag.textContent = p.title || p.name; if (p.title) p.tag.classList.add('long'); }
+    if (!p.depth) { p.shadow = softShadow('shadow', p.w, p.h, 0, 34, '#000'); p.tag = div('tag', scene); p.tag.textContent = p.title || p.name; if (p.title) p.tag.classList.add('long'); }
     const n = p.node = div('part', scene, `width:${p.w}px;height:${p.h}px`), src = p.over ? over : p.under ? under : [l0, l1, l2][p.depth], s = data.scale; n.dataset.i = i;
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(p.w * s)); c.height = Math.max(1, Math.round(p.h * s));
     paint(c, src, p, s);
     const round = p.filled || /Picture|Button|Card/.test(p.name) ? p.radius : '4px', side = edgeColour(c);
     for (let k = 1, t = p.depth ? 1 : 3; k <= t; k++) div('edge', n, `background:${side};border-radius:${round};transform:translateZ(${-k * 5}px)`);
     const f = div('face', n, `border-radius:${round};overflow:hidden`); f.append(c);
+    /* A raised part throws a soft shadow on the one below it. Words are too thin to need one. */
+    if (p.depth && p.parent && drops < 90 && (p.filled || /Picture|Button|Card|Panel|Video|Canvas|3D|Text field|Form/.test(p.name))) drops++, p.drop = softShadow('drop', p.w, p.h, parseFloat(p.radius) || 0, 16, '#0a0814');
+    p.pic = c; if (p.kids.length) { p.pic = document.createElement('canvas'); p.pic.width = c.width; p.pic.height = Math.min(c.height, Math.round(c.width * .66)); paint(p.pic, l2, { ...p, h: p.pic.height / s }, s); }
     div('ring', n, 'transform:translateZ(1px)');
     Object.assign(p, { x: p.cx, y: p.cy, z: 0, f: 0, k: 1, vx: 0, vy: 0, vz: 0, vf: 0, stiff: 150 - ((i * 37) % 60) });
   });
@@ -63,38 +92,41 @@ function targets(){if(!parts.length)return;const tops=parts.filter(p=>!p.depth&&
     else{p.tx=p.cx;p.ty=p.cy+(tops.indexOf(p)-(tops.length-1)/2)*95*e}}}
 function fit(){const a=want.tilt*rad,b=want.spin*rad;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
   for(const p of parts)for(const sx of[-.5,.5])for(const sy of[-.5,.5]){const X=p.tx+sx*p.w-(!p.depth&&sx<0?330*p.e:0),Y=p.ty+sy*p.h,x=X*Math.cos(b)-Y*Math.sin(b),yy=X*Math.sin(b)+Y*Math.cos(b),y=yy*Math.cos(a)-p.tz*Math.sin(a);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-  const W=stage.clientWidth,H=stage.clientHeight,top=$('#head').offsetHeight+30,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),Math.max(60,H-top-bot)/(y1-y0))*.93*want.zoom;
-  return{s,ox:-(x0+x1)/2*s+want.px,oy:-(y0+y1)/2*s+(top-bot)/2+want.py}}
+  const W=stage.clientWidth,H=stage.clientHeight,room=W>820&&!mode?clamp(E,0,1):0,top=($('#head').offsetHeight+30)*(1-room)+96*room,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),Math.max(60,H-top-bot)/(y1-y0))*.95*want.zoom;
+  return{s,ox:-(x0+x1)/2*s+room*Math.min(W*.075,Math.max(0,(W-(x1-x0)*s)/2-20))+want.px,oy:-(y0+y1)/2*s+(top-bot)/2+want.py}}
 /* Zoom keeps whatever is under the pointer in place */
 const EYE=5000,NEAR=EYE/4100; // the eye's distance (perspective in style.css); an open part floats 900 closer
+const mid=()=>($('#head').offsetHeight-$('#bar').offsetHeight)/2/NEAR;
 function zoomAt(k,cx,cy,p){const r=stage.getBoundingClientRect(),x=cx-r.left-r.width/2,y=cy-r.top-r.height/2;
-  if(sel){const z=clamp(close.z*k,1,8),q=z/close.z,n=EYE/(4100-(p?p.depth-sel.depth:0)*22),X=x/n,Y=y/n;close.x=X-(X-close.x)*q;close.y=Y-(Y-close.y)*q;close.z=z;if(z===1)close.x=close.y=0;return go()}
+  if(sel){const z=clamp(close.z*k,1,8),q=z/close.z,n=EYE/(4100-(p?p.depth-sel.depth:0)*22),X=x/n,Y=y/n-mid();close.x=X-(X-close.x)*q;close.y=Y-(Y-close.y)*q;close.z=z;if(z===1)close.x=close.y=0;return go()}
   const a=fit(),z=clamp(want.zoom*k,.5,12),q=z/want.zoom;want.zoom=z;const b=fit();
   /* Find the point of the tilted page under the pointer, then place the bigger page so that point lands there again */
   const t=want.tilt*rad,Z=(p?.tz||0)/Math.cos(t),v=(y*(1-a.s*Z/EYE)-a.oy)/(a.s*(1+y*Math.tan(t)/EYE)),d=v*Math.tan(t)+Z,u=(x*(1-a.s*d/EYE)-a.ox)/a.s;
   want.px+=x*(1-b.s*d/EYE)-b.s*u-b.ox;want.py+=y*(1-b.s*d/EYE)-b.s*v-b.oy;if(z<=1)want.px=want.py=0;go()}
 function pan(dx,dy){if(sel){if(close.z>1){close.x+=dx/NEAR;close.y+=dy/NEAR}}else{const w=stage.clientWidth*want.zoom,h=stage.clientHeight*want.zoom;want.px=clamp(want.px+dx,-w,w);want.py=clamp(want.py+dy,-h,h)}go()}
-function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.033);last=t;
+function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.1);last=t;
   if(spinning)want.spin+=dt*16;
   stage.classList.toggle('near',!!mode||!!sel||want.zoom>1.15);
   targets();const g=fit(),m=calm?1:1-Math.exp(-dt*7);let busy=spinning;
   for(const[k,v]of[['tilt',want.tilt],['spin',want.spin],['s',g.s],['ox',g.ox],['oy',g.oy]]){const d=v-cam[k];cam[k]+=d*m;if(Math.abs(d)>(k==='s'?.0004:.05))busy=true}
   scene.style.transform=`translate3d(${cam.ox}px,${cam.oy}px,0) scale3d(${cam.s},${cam.s},${cam.s}) rotateX(${cam.tilt}deg) rotateZ(${cam.spin}deg)`;
   const W=stage.clientWidth,H=stage.clientHeight,at=z=>unview(-cam.ox/cam.s,(-cam.oy)/cam.s,z/cam.s);
-  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},big=q=>Math.min(W*.8/q.w,Math.max(90,H-230)/q.h,1.5)*.8*close.z;
-  for(const p of parts){const on=!!sel&&inside(p);if(on)p.lead=sel;const q=p.lead||p,K=big(q);let x=p.tx,y=p.ty,z=p.tz;if(on)[x,y,z]=unview((-cam.ox+close.x+(p.cx-q.cx)*K)/cam.s,(-cam.oy+close.y+(p.cy-q.cy)*K)/cam.s,(900+(p.depth-q.depth)*22)/cam.s);
+  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},off=mid(),big=q=>Math.min(W*.86/q.w,Math.max(90,H-$('#head').offsetHeight-$('#bar').offsetHeight-90)/q.h,1.9)/NEAR*close.z;
+  for(const p of parts){const on=!!sel&&inside(p);if(on)p.lead=sel;const q=p.lead||p,K=big(q);let x=p.tx,y=p.ty,z=p.tz;if(on)[x,y,z]=unview((-cam.ox+close.x+(p.cx-q.cx)*K)/cam.s,(-cam.oy+off+close.y+(p.cy-q.cy)*K)/cam.s,(900+(p.depth-q.depth)*22)/cam.s);
     if(calm){p.x=x;p.y=y;p.z=z;p.f=+on}else{const n=Math.ceil(dt/.009),h=dt/n,k=on?90:p.stiff,c=on?17:14;for(let i=0;i<n;i++)for(const[a,v,q]of[['x','vx',x],['y','vy',y],['z','vz',z],['f','vf',+on]]){p[v]+=((q-p[a])*k-p[v]*(a==='f'?20:c))*h;p[a]+=p[v]*h}
       if(Math.abs(x-p.x)+Math.abs(y-p.y)+Math.abs(z-p.z)>.3||Math.abs(p.vx)+Math.abs(p.vy)+Math.abs(p.vz)>2||Math.abs(p.f-on)>.002)busy=true}
     const f=clamp(p.f,0,1),k=1+(K/cam.s-1)*f;
     p.node.style.transform=`translate3d(${p.x-p.w/2}px,${p.y-p.h/2}px,${p.z}px) rotateZ(${-cam.spin*f}deg) rotateX(${-cam.tilt*f}deg) scale3d(${k},${k},${k})`;
-    if(p.shadow){p.shadow.style.transform=`translate3d(${p.tx-p.w/2+40*p.e}px,${p.ty-p.h/2+40*p.e}px,-70px)`;p.shadow.style.opacity=p.e;p.tag.style.opacity=clamp(p.e*2-1,0,1);p.tag.style.transform=`translate3d(${p.tx-p.w/2-450}px,${p.ty-(p.title?48:31)}px,-14px)`}}
+    if(p.open!==(f>.4)){p.open=f>.4;p.node.classList.toggle('open',p.open)}p.node.classList.toggle('lead',on&&p===sel);
+    if(p.drop){const q=p.parent,h=Math.max(0,p.z-q.z),o=clamp(h/60,0,1)*(1-f)*(1-clamp(q.f,0,1));p.drop.style.opacity=o*.36;p.drop.style.transform=`translate3d(${p.x-p.w/2+h*.16}px,${p.y-p.h/2+h*.2}px,${q.z+1.5}px)`}
+    if(p.shadow){p.shadow.style.transform=`translate3d(${p.tx-p.w/2+46*p.e}px,${p.ty-p.h/2+58*p.e}px,-90px)`;p.shadow.style.opacity=p.e*DARK;p.tag.style.opacity=clamp(p.e*2-1,0,1);p.tag.style.transform=`translate3d(${p.tx-p.w/2-450}px,${p.ty-(p.title?48:31)}px,-14px)`}}
   veil.style.display=sel?'block':'none';if(sel){const[x,y,z]=at(700);veil.style.transform=`translate3d(${x}px,${y}px,${z}px) rotateZ(${-cam.spin}deg) rotateX(${-cam.tilt}deg) scale(${1/cam.s})`}
   if(busy)go()}
 const go=()=>{if(!raf)raf=requestAnimationFrame(frame)};
-const label=()=>{const v=mode?model?.E??0:E;boom.textContent=v>.5?'Put together':'Burst apart';pull.value=Math.round(v*100)};
+const label=()=>{const v=mode?model?.E??0:E;boom.textContent=v>.5?'Put together':'Burst apart';pull.value=Math.round(v*100);pull.style.setProperty('--v',v)};
 /* long pages lie across the stage so they stay big */
 const lean=()=>cols<2&&site.height/site.width>2.1&&stage.clientWidth>stage.clientHeight?-62:-34;
-function setE(v,view){E=v;pull.value=Math.round(v*100);label();if(view){want.zoom=1;want.px=want.py=0;want.tilt=v>.5?54:0;want.spin=v>.5?lean():0}go()}
+function setE(v,view){E=v;label();if(view){want.zoom=1;want.px=want.py=0;want.tilt=v>.5?54:0;want.spin=v>.5?lean():0}go()}
 
 
 /* ---------- Side panel. Everything from a site is written as text, never as markup. ---------- */
@@ -111,12 +143,27 @@ function forget(ids) {
 }
 function shelf() {
   const chip = (id, title) => { const b = el('button', { textContent: title }); if (id === siteId) b.setAttribute('aria-current', 'true'); b.onclick = () => go2(id, true); return b; };
-  const own = sites.filter(s => !isExample(s.id)), out = [el('h3', { textContent: 'Examples' }), el('div', { className: 'sites' }, ...EXAMPLES.map(e => chip(...e)))];
+  const own = sites.filter(s => !isExample(s.id)), out = [el('h3', { textContent: 'Examples' }), el('div', { className: 'examples' }, ...EXAMPLES.map(e => { const b = chip(...e); b.prepend(el('img', { src: `/data/${e[0]}/thumb.jpg`, alt: '', width: 104, height: 70 })); return b; }))];
   if (own.length) {
     const all = el('button', { className: 'clear', textContent: 'Clear all' }); all.onclick = () => forget(own.map(s => s.id));
     out.push(el('div', { className: 'head' }, el('h3', { textContent: 'Your sites' }), all), el('div', { className: 'sites' }, ...own.map(s => { const x = el('button', { className: 'x', textContent: '×', title: 'Remove' }); x.setAttribute('aria-label', `Remove ${s.title}`); x.onclick = () => forget([s.id]); return el('span', { className: 'own' }, chip(s.id, s.title), x); })));
   }
   return out;
+}
+/* A small picture of the part, so the list can be read at a glance */
+function thumb(p) {
+  const W = p.depth ? 104 : 136, H = p.depth ? 68 : 88, c = el('canvas', { width: W, height: H, className: 'thumb' }), g = c.getContext('2d'), s = p.pic; g.imageSmoothingQuality = 'high';
+  if (p.kids.length) { const k = W / s.width; g.drawImage(s, 0, Math.max(0, (H - s.height * k) / 2), W, s.height * k); return c; }
+  const k = Math.min(W / s.width, H / s.height, 1.4), wide = s.width * k < W * .55 || s.height * k < H * .3;
+  if (wide && !/Picture|Button|Logo/.test(p.name)) { const q = Math.max(W / s.width, H / s.height) , z = Math.min(q, 1.1), w = Math.min(s.width, W / z), h = Math.min(s.height, H / z); g.drawImage(s, 0, 0, w, h, 0, (H - h * z) / 2, w * z, h * z); }
+  else g.drawImage(s, (W - s.width * k) / 2, (H - s.height * k) / 2, s.width * k, s.height * k);
+  return c;
+}
+/* Colours for the code box. Built from text nodes, so nothing from a site is ever run as markup. */
+function paintCode(pre, text) {
+  const out = document.createDocumentFragment(), rx = /(\/\*[\s\S]*?\*\/)|("[^"\n]*"|'[^'\n]*')|(<\/?[A-Za-z][\w-]*|\/?>)|(--[\w-]+|#[0-9a-f]{3,8}\b|\b\d+(?:\.\d+)?(?:px|fr|%|em|rem|s)?\b)|(^\s*[a-z-]+(?=:\s)|\b(?:import|export|function|return)\b)/gm; let at = 0;
+  for (const m of text.matchAll(rx)) { if (m.index > at) out.append(text.slice(at, m.index)); out.append(el('i', { className: ['c', 's', 't', 'n', 'k'][m.slice(1).findIndex(Boolean)], textContent: m[0] })); at = m.index + m[0].length; }
+  out.append(text.slice(at)); pre.replaceChildren(out);
 }
 let helpOpen = false;
 function help() {
@@ -125,7 +172,7 @@ function help() {
 }
 const again = () => { if (isExample(siteId)) return []; const b = el('button', { className: 'again', textContent: 'Capture again' }); b.onclick = () => { $('#url').value = site.url; take(site.url, true); }; return [b]; };
 function list() {
-  const tree = el('ul', { className: 'tree' }, ...parts.map(p => { const b = el('button', {}, el('em', { textContent: p.title || p.name }), el('span', { textContent: `${Math.round(p.w)} × ${Math.round(p.h)}` })); b.onclick = () => pick(p); b.onmouseenter = b.onfocus = () => glow(p); b.onmouseleave = b.onblur = () => glow(null); const li = el('li', { className: 'l' + p.depth }, b); li.style.paddingLeft = p.depth * 18 + 'px'; return li; }));
+  const tree = el('ul', { className: 'tree' }, ...parts.map(p => { const b = el('button', {}, thumb(p), el('em', { textContent: p.title || p.name }), el('span', { textContent: `${Math.round(p.w)} × ${Math.round(p.h)}` })); b.onclick = () => pick(p); b.onmouseenter = b.onfocus = () => glow(p); b.onmouseleave = b.onblur = () => glow(null); const li = el('li', { className: 'l' + p.depth }, b); li.style.paddingLeft = p.depth * 18 + 'px'; return li; }));
   /* sections come first in the data; show each one with its own parts under it */
   const order = []; const put = p => { order.push(p); p.kids.forEach(put); }; parts.filter(p => !p.parent).sort((a, b) => a.y0 - b.y0).forEach(put);
   tree.replaceChildren(...order.map(p => tree.children[p.i]).map(n => n));
@@ -139,7 +186,7 @@ function detail(p) {
   if (!c || c.big) out.push(el('p', { className: 'miss', textContent: c?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : /3D|Canvas/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
   else {
     const pre = el('pre', { tabIndex: 0 }), tabs = ['React', 'CSS', 'HTML'].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
-    const show = () => { pre.textContent = c[tab]; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); }; show();
+    const show = () => { paintCode(pre, c[tab]); tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); }; show();
     const cc = el('button', { className: 'go', textContent: 'Copy code' }), cp = el('button', { textContent: 'Copy AI prompt' });
     cc.onclick = () => copy(cc, c[tab]);
     cp.onclick = () => copy(cp, `Turn this ${p.name.toLowerCase()} into a clean, reusable React component.\n- Make the text, links and images props.\n- Make it responsive down to 360px and keyboard accessible.\n- Use my own brand colours and wording: ask me for them first.\n- Keep the layout, spacing and hierarchy.\n\nHTML:\n${c.HTML}\n\nCSS:\n${c.CSS}`);
