@@ -87,7 +87,7 @@ export function grab() {
     if (count >= MOST || budget.n-- <= 0 || late()) return [];
     const media = /^(img|picture|video|canvas)$/.test(tag), svg = tag === 'svg', logo = (media || svg) && branded(e); if (svg || media) { if (r.width < 2 || r.height < 2) return []; }
     const pic = svg && !logo && r.width <= 72 && r.height <= 72 ? icon(e) : null, shown = media || svg ? (tag === 'picture' && e.querySelector('img')) || e : e; if (media || svg) tag = pic || logo ? 'svg' : 'img'; else if (!OK.test(tag)) tag = 'div';
-    const v = styles(shown), o = differ(v, tag, up), node = { i: count++, t: tag };
+    const v = styles(shown), o = differ(v, tag, up), node = { i: count++, t: tag, ...(svg || media ? { w: Math.round(r.width) } : {}) };
     /* A <picture> often holds the place while the image inside holds the looks */
     if (shown !== e) { const w = differ(styles(e), 'div', up); for (const p of ['position', 'top', 'right', 'bottom', 'left', 'z-index', 'grid-column', 'grid-row', 'margin', 'align-self', 'justify-self', 'order', 'flex-grow', 'flex-shrink', 'flex-basis']) if (w[p] !== undefined && o[p] === undefined) o[p] = w[p]; }
     if (svg || media) {
