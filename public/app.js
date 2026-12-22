@@ -6,7 +6,7 @@ let parts = [], site = null, siteId = '', sites = [], veil, mode = null;
 
 /* ---------- Building the slabs ---------- */
 const div=(c,p,css='')=>{const d=document.createElement('div');d.className=c;d.style.cssText=css;p.append(d);return d};
-/* On the hosted version nothing is stored: a captured site is sent back once and lives in this tab */
+/* On the hosted version nothing is stored for good: a captured site is sent back and lives in this tab */
 const mine = new Map();
 const urlOf = (id, name) => mine.has(id) ? mine.get(id)[name] : `/data/${id}/${name}`;
 /* A layer is one picture (older captures) or a stack of tiles */
@@ -200,9 +200,26 @@ async function take(url, fresh = false) {
   const b = $('#go button'); if (b.disabled) return; b.disabled = true; await refresh().catch(() => { }); if (stale) { b.disabled = false; return say(OLD, true); } if (mode) leaveModel();
   b.disabled = true; stage.classList.add('busy'); if (sel) pick(null); setE(0, true); say('Starting');
   try {
-    const res = await fetch('/api/teardown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, fresh }) });
-    const rd = res.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '', id, err, tell = ''; const got = {};
-    for (;;) { const { value, done } = await rd.read(); if (done) break; buf += value; const lines = buf.split('\n'); buf = lines.pop(); for (const l of lines) { const m = JSON.parse(l); if (m.say) say(m.say + '…'); if (m.note) tell = m.note; if (m.error) err = m.error; if (m.file) (got[m.file] ??= []).push(m.data); if (m.id) id = m.id; } }
+    let id, err, tell = '', job, got = {}, restarts = 0; const full = new Set(), local = /^(localhost|127\.)/.test(location.hostname);
+    /* If the connection drops, come back and carry on with the same capture instead of starting again */
+    for (let tries = 0; !id && !err; tries++) {
+      try {
+        const res = await fetch('/api/teardown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, fresh, ...(tries ? { job: job || '', have: [...full] } : {}) }) });
+        if (!res.ok) throw new Error(res.status);
+        for (const f of Object.keys(got)) if (!full.has(f)) delete got[f]; // half-received files are sent again
+        const rd = res.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '';
+        for (;;) {
+          const { value, done } = await rd.read(); if (done) break;
+          buf += value; const lines = buf.split('\n'); buf = lines.pop();
+          for (const l of lines) { const m = JSON.parse(l); if (m.job) { if (job && m.job !== job) { if (++restarts > 1) { err = 'That site keeps stopping the free server. It may still work if you run Unstack on your own computer.'; break; } got = {}; full.clear(); } job = m.job; } if (m.say) say(m.say + '…'); if (m.note) tell = m.note; if (m.error) err = m.error; if (m.file) { if (!got[m.file]) say('Bringing it to you…'); (got[m.file] ??= []).push(m.data); if (m.end) full.add(m.file); } if (m.id) id = m.id; }
+        }
+        if (!id && !err) throw new Error('dropped');
+      } catch (e) {
+        if (id || err) break;
+        if (local || tries >= 6) throw e;
+        say('The connection dropped. Picking up where it stopped…'); await new Promise(r => setTimeout(r, 1200));
+      }
+    }
     if (id && got['site.json']) {
       for (const u of Object.values(mine.get(id) || {})) URL.revokeObjectURL(u);
       const type = { json: 'application/json', jpg: 'image/jpeg', bin: 'application/octet-stream' };

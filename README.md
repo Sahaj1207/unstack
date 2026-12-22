@@ -48,6 +48,6 @@ To improve a wrong name, edit `nameSection` or `namePart` in `inpage.js`, delete
 
 ## Putting it online
 
-The repo is ready for [Vercel](https://vercel.com): import it and deploy, with no settings to change. `api/teardown.js` runs one capture per request with a small Chromium and streams the result straight back, so nothing people paste is stored.
+The repo is ready for [Vercel](https://vercel.com): import it and deploy, with no settings to change. `api/teardown.js` runs one capture per request with a small Chromium and streams the result straight back. The files stay in the server's temporary folder for a few minutes, so a visitor whose connection drops can carry on, and are then replaced or thrown away with the server.
 
 The hosted version is lighter than the one on your computer: pages are cut at 10,000 pixels, pictures are less sharp, very large 3D scenes are trimmed, and each visitor gets a few captures every ten minutes.
