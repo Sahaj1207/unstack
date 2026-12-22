@@ -52,7 +52,7 @@ export function builtWith(headers) {
   if (has('lottie-player,dotlottie-player,dotlottie-wc') || w.lottie || w.bodymovin) add('Lottie', 'Movement', 'Lottie animations are on the page', w.lottie?.version);
   if (has('.swiper-initialized,.swiper-container-initialized')) add('Swiper', 'Movement', 'A Swiper slider is running');
   if (has('.slick-initialized')) add('Slick', 'Movement', 'A Slick slider is running');
-  if (window.__td3d || w.__THREE__) add('Three.js', '3D', 'It draws a 3D scene', 'r' + (w.__THREE__ || ''));
+  if (window.__td3d || w.__THREE__) add('Three.js', '3D', 'It draws graphics on the page', 'r' + (w.__THREE__ || ''));
   if (has('spline-viewer') || url(/prod\.spline\.design/)) add('Spline', '3D', 'Its scene comes from Spline');
   /* Where it lives */
   const h = headers || {}, via = `${h.server || ''} ${h['x-powered-by'] || ''}`;

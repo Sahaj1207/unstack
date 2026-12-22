@@ -272,7 +272,7 @@ function cssOf(p) { const name = (p.code.CSS.match(/\n\.([\w-]+) \{/) || p.code.
 function detail(p) {
   const c = p.code, back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
   const dl = el('dl', {}, ...[...p.rows, ...(p.kids.length ? [['Inside', [...new Set(p.kids.map(k => k.name))].join(', ')]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
-  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' ? burst3d() : []), dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
+  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' || p.name === 'Live background' ? burst3d() : []), dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
   if (!c || c.big) out.push(el('p', { className: 'miss', textContent: c?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : /3D|Canvas/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
   else {
     const AI = 'Prompt for AI', text = () => tab === AI ? promptFor(p) : tab === 'CSS' ? cssOf(p) : c[tab], pre = el('pre', { tabIndex: 0 }), hint = el('p', { className: 'miss hint' }), cc = el('button', { className: 'go' });
@@ -332,6 +332,7 @@ function pick(p){playing.forEach(a=>a.cancel());playing=[];if(p!==sel){close.z=1
 let model = null, visit3d = 0;
 const host = $('#model');
 function burst3d() {
+  if (site.painted) return [el('p', { className: 'why', textContent: 'Its live background is painted by code (a shader) on a flat sheet. There are no 3D objects to take apart, so here is the page itself.' })];
   if (!site.model) return site.heavy ? [el('p', { className: 'why', textContent: 'Its 3D scene was too heavy to copy here, so only the page is shown. Unstack can try harder when you run it on your own computer.' })] : [];
   const b = el('button', { className: 'big3d' }, el('b', { textContent: 'Take the 3D scene apart' }), el('span', { textContent: `${site.model.objects} objects found in its Three.js scene` }));
   b.onclick = enterModel; return [b];

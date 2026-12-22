@@ -46,7 +46,7 @@ export async function capture(url, dir, say = () => {}) {
       console.log(`3D too heavy after ${Math.round((Date.now() - run.start) / 1000)} s, opening the page again without it.`);
       say('The 3D scene is too heavy, so carrying on with the page');
       await shut(run.browser);
-      const data = await once(to, dir, say, false, { flat: true, model: run.model, meshes: run.meshes });
+      const data = await once(to, dir, say, false, { flat: true, model: run.model, painted: run.painted, meshes: run.meshes });
       return data;
     } finally { clearTimeout(run.timer); }
   };
@@ -198,7 +198,10 @@ async function once(url, dir, say, follow, run = {}) {
         await page.evaluate(() => { window.requestAnimationFrame = () => 0; });
         return page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 });
       })().catch(e => { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
-      if (model) {
+      /* Many sites only use 3D code to paint a moving background on a flat sheet. That has nothing to take apart. */
+      const sheet = p => /shader/i.test(p.material) && p.tex < 0 && (p.shape === 'Plane' || p.tris <= 2);
+      if (model && model.pieces.every(sheet)) { run.painted = data.painted = true; for (const p of data.parts) if (p.name === '3D scene') p.name = 'Live background'; await page.evaluate(() => { delete window.__tdBin; }); }
+      else if (model) {
         const parts64 = [];
         for (let i = 0; i < model.b64; i += 4e6) parts64.push(await page.evaluate(([a, b]) => window.__tdBin.slice(a, b), [i, i + 4e6]));
         await page.evaluate(() => { delete window.__tdBin; });
@@ -249,7 +252,7 @@ async function once(url, dir, say, follow, run = {}) {
     await shoot('1', ['[data-td="2"]']);
     await shoot('2', []);
     clearTimeout(run.timer);
-    if (run.flat) { if (run.model) data.model = run.model; else data.heavy = run.meshes || 1; }
+    if (run.flat) { if (run.painted) { data.painted = true; for (const p of data.parts) if (p.name === '3D scene') p.name = 'Live background'; } else if (run.model) data.model = run.model; else data.heavy = run.meshes || 1; }
     stop();
     /* The photos are done, so now the page can be read more deeply. If any of this fails, the capture is still good. */
     say('Reading how it moves and what it is built with');
