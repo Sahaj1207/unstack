@@ -205,7 +205,7 @@ async function once(url, dir, say, follow, run = {}) {
       run.meshes = c3.meshes;
       /* Stop the site's own redrawing first: without a graphics card it leaves no time for anything else. */
       const model = await (async () => {
-        await page.evaluate(() => { window.requestAnimationFrame = () => 0; });
+        await page.evaluate(() => { window.requestAnimationFrame = () => 0; if (window.__tdQuiet) return; window.__tdQuiet = 1; for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (G) for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) if (G.prototype[k]) G.prototype[k] = () => { }; });
         return page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 });
       })().catch(e => { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
       /* Many sites only use 3D code to paint a moving background on a flat sheet. That has nothing to take apart. */
@@ -219,6 +219,8 @@ async function once(url, dir, say, follow, run = {}) {
         delete model.b64;
         await writeFile(path.join(dir, 'scene.json'), JSON.stringify(model));
         data.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped }; run.model = data.model; // kept even if the page has to be opened again
+        /* The objects are safe now. If the rest still jams, don't wait for the full deadline */
+        if (ONLINE && run.timer) { clearTimeout(run.timer); run.timer = setTimeout(run.jam, 12000); }
       }
     }
     /* 3D and animated canvases redraw forever, and without a graphics card a screenshot can wait for ever.

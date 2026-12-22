@@ -74,6 +74,10 @@ export function cut(site, p, from) {
     if (!inline && !s.height && (floats || /flex|grid/.test(s.display || '') || /Card|Panel|Column/.test(p.name))) s['min-height'] = H + 'px';
   } else { s.width = W + 'px'; s['max-width'] = '100%'; if (root.t === 'svg') s.height = H + 'px'; else s['aspect-ratio'] = `${W} / ${H}`; delete s['min-height']; }
   if (!p.depth && !s['background-color'] && !s['background-image'] && back !== '#ffffff') s[back[0] === '#' ? 'background-color' : 'background-image'] = back;
+  /* A big picture lying behind the words becomes a soft backdrop, so the words stay easy to read */
+  const light = h => /^#/.test(h || '') && toHsl(h)[2] > .6, soft = light(s.color) ? 'linear-gradient(135deg, #2b3044, #1b1f2f)' : 'linear-gradient(135deg, #f1f3f9, #dfe4f0)';
+  walk(root, x => { if (x !== root && x.t === 'img' && (x.s.position === 'absolute' || x.s['grid-row']) && (x.s.width === '100%' || parseFloat(x.s.width) > 500) && W > 500) { x.t = 'div'; delete x.x; delete x.s['object-fit']; delete x.s['object-position']; x.s['background-image'] = soft; } });
+  if (!p.depth && !/Navbar|Sidebar/.test(p.name) && !s.overflow) s.overflow = 'hidden';
   if (W > 480) walk(root, x => { const m = small(x, x === root); if (m) x.m = m; });
   return safePart({ name: p.name, title: p.title || p.name, from, w: W, h: H, inline, full: !p.depth, back, root, keys: Object.fromEntries([...used].map(k => [k, g.K[k]])), links: site.fonts || [] });
 }
