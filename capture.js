@@ -104,7 +104,11 @@ async function once(url, dir, say, follow) {
       document.documentElement.style.setProperty('height', 'auto', 'important'); document.documentElement.style.setProperty('overflow', 'visible', 'important');
     }).catch(() => {});
     say('Scrolling to the end so everything loads');
-    await page.evaluate(async max => { const end = Math.min(max, document.documentElement.scrollHeight); for (let y = 0; y < end; y += 450) { scrollTo(0, y); await new Promise(r => setTimeout(r, 140)); } scrollTo(0, 0); await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]); await new Promise(r => setTimeout(r, 700)); }, MAX_H);
+    await page.evaluate(async max => { const wait = ms => new Promise(r => setTimeout(r, ms));
+      /* The page can grow while it loads, so its length is read again at every step */
+      for (let y = 0; y < Math.min(max, document.documentElement.scrollHeight); y += 450) { scrollTo(0, y); await wait(140); }
+      const t0 = Date.now(); while (Date.now() - t0 < 5000 && [...document.images].some(i => !i.complete && i.getBoundingClientRect().top + scrollY < max)) await wait(200);
+      scrollTo(0, 0); await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]); await new Promise(r => setTimeout(r, 700)); }, MAX_H);
     await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;scroll-behavior:auto!important;caret-color:transparent!important}' }).catch(() => {});
     /* Pop-ups, cookie bars and chat bubbles float over the page. Hide them; nothing is clicked or accepted. */
     await page.evaluate(() => { for (const e of document.body.querySelectorAll('*')) { const s = getComputedStyle(e); if (s.position !== 'fixed' && s.position !== 'sticky') continue; const r = e.getBoundingClientRect(), id = (e.id + ' ' + (e.className?.baseVal ?? e.className)).toLowerCase(); const top = r.top < 60 && r.height < 200 && r.width > innerWidth * .5; if (e.querySelector('canvas') || e.localName === 'canvas') continue;
