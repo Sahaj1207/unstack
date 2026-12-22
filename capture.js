@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inspect } from './inpage.js';
 import { hook, census, extract } from './scene3d.js';
@@ -153,12 +153,12 @@ async function once(url, dir, say, follow, run = {}) {
     let c3 = await page.evaluate(census).catch(() => null);
     if (run.flat) c3 = null;
     else if (c3?.scenes || await big3d()) {
-      run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 100000 : 260000) - (Date.now() - run.start)));
+      run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 85000 : 260000) - (Date.now() - run.start)));
       /* A loading screen can sit still while the real world downloads or is being unpacked. So "finished" needs:
          no new objects, no file still downloading, and a page that answers quickly. A scene with only a few objects
          is probably still a loading screen, so it has to stay quiet for longer. */
       say('Waiting for the 3D scene to finish loading');
-      const t0 = Date.now(), LIMIT = ONLINE ? 60000 : 100000; let calm = 0, last = -1;
+      const t0 = Date.now(), LIMIT = ONLINE ? 50000 : 100000; let calm = 0, last = -1;
       while (Date.now() - t0 < LIMIT) {
         await page.waitForTimeout(1000);
         const q0 = Date.now(); c3 = await page.evaluate(census).catch(() => c3); const lag = Date.now() - q0;
@@ -264,5 +264,13 @@ async function once(url, dir, say, follow, run = {}) {
     return data;
   } finally { if (!ONLINE) await ctx.close().catch(() => {}); if (ONLINE) await shut(b); }
 }
-const shut = async b => { if (b === browser) browser = null; if (b) await Promise.race([b.close().catch(() => {}), new Promise(r => setTimeout(r, 6000))]); };
+const shut = async b => {
+  if (b === browser) browser = null; if (!b) return;
+  const closed = await Promise.race([b.close().then(() => true, () => true), new Promise(r => setTimeout(r, 6000, false))]);
+  /* A jammed browser ignores being closed and keeps the processor busy. Online only one runs at a time, so end what is left of it. */
+  if (!closed && ONLINE) for (const pid of (await readdir('/proc').catch(() => [])).filter(p => /^\d+$/.test(p) && +p !== process.pid)) {
+    const line = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
+    if (/chrom/i.test(line.split('\0')[0])) try { process.kill(+pid, 'SIGKILL'); } catch { }
+  }
+};
 export const closeBrowser = () => shut(browser);

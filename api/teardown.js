@@ -31,7 +31,7 @@ function start(url) {
       if (!me.readers) throw new Friendly('The visitor left before their turn.');
       me.step = 'Starting'; me.dir = await mkdtemp(path.join(tmpdir(), 'td-'));
       const run = capture(url.href, me.dir, (say, more) => { me.step = say; if (more?.shot) me.shot = more.shot; }); run.catch(() => { });
-      const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Friendly('That site is too heavy for this free demo. It may still work if you run Unstack on your own computer.')), 170000); });
+      const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Friendly('That site is too heavy for this free demo. It may still work if you run Unstack on your own computer.')), 235000); });
       const got = await Promise.race([run, limit]);
       console.log(`${url.hostname}: ${got.parts.length} parts, ${got.model?.objects || 0} 3D objects, ${Math.round((Date.now() - t0) / 1000)} s, ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
     } catch (e) { me.failed = true; console.error(`${url.hostname} stopped at "${me.step}", ${Math.round(process.memoryUsage().rss / 1e6)} MB: ${e.message}`); throw e; }
@@ -55,7 +55,7 @@ export default async function handler(req, res) {
     if (!url || !(await allowed(url.href))) throw new Friendly('That doesn’t look like a public website address.');
     /* Coming back after a dropped connection, or asking for a page that is already in the queue: join that capture */
     const now = Date.now(), again = typeof body.job === 'string', all = [...jobs.values()].reverse().filter(j => j.href === url.href && !j.failed);
-    mine = (again && jobs.get(body.job)?.href === url.href && !jobs.get(body.job).failed && jobs.get(body.job)) || all.find(j => !j.done) || (again && all[0]);
+    mine = (again && jobs.get(body.job)?.href === url.href && jobs.get(body.job)) || all.find(j => !j.done) || (again && all[0]);
     if (!mine) {
       const who = String(req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || '?').split(',')[0], seen = (visits.get(who) || []).filter(t => now - t < 6e5);
       if (seen.length >= 6) throw new Friendly('You’ve taken apart a few sites already. Try again in ten minutes, or run it on your own computer.');
