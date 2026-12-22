@@ -332,7 +332,7 @@ function pick(p){playing.forEach(a=>a.cancel());playing=[];if(p!==sel){close.z=1
 let model = null, visit3d = 0;
 const host = $('#model');
 function burst3d() {
-  if (!site.model) return [];
+  if (!site.model) return site.heavy ? [el('p', { className: 'why', textContent: 'Its 3D scene was too heavy to copy here, so only the page is shown. Unstack can try harder when you run it on your own computer.' })] : [];
   const b = el('button', { className: 'big3d' }, el('b', { textContent: 'Take the 3D scene apart' }), el('span', { textContent: `${site.model.objects} objects found in its Three.js scene` }));
   b.onclick = enterModel; return [b];
 }
@@ -410,7 +410,7 @@ const say = (t, bad) => { note.textContent = t; note.classList.toggle('bad', !!b
 const waitBox = $('#wait'); let waiting = false, done = 0, goal = 0, creep = 0;
 function far(t) {
   const n = t.match(/layer (\d+) of (\d+)/); let a = 0;
-  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/3D scene/.test(t)) a = 34; else if (/^Finding/.test(t)) a = 46; else if (/^Reading/.test(t)) a = 90; else if (n) a = 50 + 38 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
+  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/too heavy/.test(t)) a = 50; else if (/3D scene/.test(t)) a = 34; else if (/^Finding/.test(t)) a = 46; else if (/^Reading/.test(t)) a = 90; else if (n) a = 50 + 38 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
   if (a > done) { done = a; } goal = Math.min(98, done + (n ? 42 / n[2] : 12));
 }
 function wait(on, shot) {

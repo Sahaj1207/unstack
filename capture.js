@@ -167,10 +167,17 @@ async function once(url, dir, say, follow) {
     /* Copy the real 3D scene, if the site made one with Three.js */
     if (c3?.meshes) {
       say('Copying the 3D scene');
-      /* Stop the site's own redrawing first: without a graphics card it leaves no time for anything else */
-      const within = (job, ms) => Promise.race([job, new Promise((_, no) => setTimeout(() => no(new Friendly('That 3D site is too heavy to take apart here.' + (ONLINE ? ' It may still work if you run Unstack on your own computer.' : ' Close some programs and try again.'))), ms))]);
-      await within(page.evaluate(() => { window.requestAnimationFrame = () => 0; }), 40000);
-      const model = await within(page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 }), ONLINE ? 60000 : 120000).catch(e => { if (e instanceof Friendly) throw e; console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
+      /* Stop the site's own redrawing first: without a graphics card it leaves no time for anything else.
+         If the scene is still too heavy, give up on the 3D and keep the page. */
+      const within = (job, ms) => Promise.race([job, new Promise((_, no) => setTimeout(() => no(new Error('too heavy')), ms))]);
+      const model = await (async () => {
+        await within(page.evaluate(() => { window.requestAnimationFrame = () => 0; }), ONLINE ? 25000 : 40000);
+        return within(page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 }), ONLINE ? 40000 : 120000);
+      })().catch(async e => {
+        console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); data.heavy = c3.meshes;
+        say('The 3D scene is too heavy, so carrying on with the page');
+        await Promise.race([cdp?.send('Runtime.terminateExecution').catch(() => {}), new Promise(r => setTimeout(r, 3000))]); return null;
+      });
       if (model) {
         const parts64 = [];
         for (let i = 0; i < model.b64; i += 4e6) parts64.push(await page.evaluate(([a, b]) => window.__tdBin.slice(a, b), [i, i + 4e6]));
