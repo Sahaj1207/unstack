@@ -28,13 +28,32 @@ export class Friendly extends Error {}
 const ADS = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|google-analytics\.com|googletagmanager\.com|googletagservices\.com|imasdk\.googleapis\.com|amazon-adsystem\.com|taboola\.com|outbrain\.com|criteo\.(com|net)|pubmatic\.com|rubiconproject\.com|adnxs\.com|openx\.net|smartadserver\.com|scorecardresearch\.com|chartbeat\.(com|net)|hotjar\.com|clarity\.ms|connect\.facebook\.net|moatads\.com|3lift\.com|casalemedia\.com|media\.net|izooto\.com|colombiaonline\.com|vdo\.ai|teads\.tv|mgid\.com|adsafeprotected\.com)$/;
 const skip = r => { if (!ONLINE) return false; if (r.resourceType() === 'media') return true; try { return ADS.test(new URL(r.url()).hostname); } catch { return false; } };
 
+class Heavy extends Error { }
 class Moved extends Error { constructor(to) { super('moved'); this.to = to; } }
 export async function capture(url, dir, say = () => {}) {
-  try { return await once(url, dir, say, true); }
-  catch (e) { if (e instanceof Moved) return once(e.to, dir, say, false); throw e; } // an empty first page that sends visitors on
+  /* A heavy 3D scene can jam the browser at any step, not only while it is copied. So all the 3D work shares one
+     deadline. When it runs out, a fresh browser opens the page again with 3D drawing switched off. */
+  const go = async (to, follow) => {
+    const run = { start: Date.now(), quiet: false };
+    const talk = (...a) => { if (!run.quiet) say(...a); };
+    const jam = new Promise((_, no) => { run.jam = () => no(new Heavy()); });
+    const work = once(to, dir, talk, follow, run);
+    try { return await Promise.race([work, jam]); }
+    catch (e) {
+      if (!(e instanceof Heavy)) throw e;
+      run.quiet = true; work.catch(() => {});
+      console.log(`3D too heavy after ${Math.round((Date.now() - run.start) / 1000)} s, opening the page again without it.`);
+      say('The 3D scene is too heavy, so carrying on with the page');
+      await shut(run.browser);
+      const data = await once(to, dir, say, false, { flat: true, model: run.model, meshes: run.meshes });
+      return data;
+    } finally { clearTimeout(run.timer); }
+  };
+  try { return await go(url, true); }
+  catch (e) { if (e instanceof Moved) return go(e.to, false); throw e; } // an empty first page that sends visitors on
 }
 
-async function once(url, dir, say, follow) {
+async function once(url, dir, say, follow, run = {}) {
   const b = await launch();
   const ctx = await b.newContext({ viewport: { width: WIDTH, height: 860 }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false }).catch(async e => { await shut(b); throw e; });
   try {
@@ -49,6 +68,9 @@ async function once(url, dir, say, follow) {
     });
     /* Live connections go through the same address check as everything else */
     await ctx.routeWebSocket('**/*', async ws => { if (await allowed(ws.url().replace(/^ws/, 'http'))) ws.connectToServer(); else ws.close(); });
+    run.browser = b;
+    /* 3D still "works" for the page's own code, so nothing in it breaks; it just draws nothing */
+    if (run.flat) await ctx.addInitScript(() => { for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (G) for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) if (G.prototype[k]) G.prototype[k] = () => { }; });
     await ctx.addInitScript(hook); await ctx.addInitScript(watch);
     await ctx.addInitScript(() => {
       const get = HTMLCanvasElement.prototype.getContext;
@@ -129,7 +151,9 @@ async function once(url, dir, say, follow) {
     /* 3D sites keep loading after the page says it's done. Wait until objects stop appearing. */
     const big3d = () => page.evaluate(() => [...document.querySelectorAll('canvas')].some(c => /webgl|webgpu/.test(c.__td || '') && c.getBoundingClientRect().width * c.getBoundingClientRect().height > innerWidth * innerHeight * .25)).catch(() => false);
     let c3 = await page.evaluate(census).catch(() => null);
-    if (c3?.scenes || await big3d()) {
+    if (run.flat) c3 = null;
+    else if (c3?.scenes || await big3d()) {
+      run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 100000 : 260000) - (Date.now() - run.start)));
       /* A loading screen can sit still while the real world downloads or is being unpacked. So "finished" needs:
          no new objects, no file still downloading, and a page that answers quickly. A scene with only a few objects
          is probably still a loading screen, so it has to stay quiet for longer. */
@@ -167,17 +191,12 @@ async function once(url, dir, say, follow) {
     /* Copy the real 3D scene, if the site made one with Three.js */
     if (c3?.meshes) {
       say('Copying the 3D scene');
-      /* Stop the site's own redrawing first: without a graphics card it leaves no time for anything else.
-         If the scene is still too heavy, give up on the 3D and keep the page. */
-      const within = (job, ms) => Promise.race([job, new Promise((_, no) => setTimeout(() => no(new Error('too heavy')), ms))]);
+      run.meshes = c3.meshes;
+      /* Stop the site's own redrawing first: without a graphics card it leaves no time for anything else. */
       const model = await (async () => {
-        await within(page.evaluate(() => { window.requestAnimationFrame = () => 0; }), ONLINE ? 25000 : 40000);
-        return within(page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 }), ONLINE ? 40000 : 120000);
-      })().catch(async e => {
-        console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); data.heavy = c3.meshes;
-        say('The 3D scene is too heavy, so carrying on with the page');
-        await Promise.race([cdp?.send('Runtime.terminateExecution').catch(() => {}), new Promise(r => setTimeout(r, 3000))]); return null;
-      });
+        await page.evaluate(() => { window.requestAnimationFrame = () => 0; });
+        return page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 });
+      })().catch(e => { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
       if (model) {
         const parts64 = [];
         for (let i = 0; i < model.b64; i += 4e6) parts64.push(await page.evaluate(([a, b]) => window.__tdBin.slice(a, b), [i, i + 4e6]));
@@ -185,7 +204,7 @@ async function once(url, dir, say, follow) {
         await writeFile(path.join(dir, 'scene.bin'), Buffer.from(parts64.join(''), 'base64'));
         delete model.b64;
         await writeFile(path.join(dir, 'scene.json'), JSON.stringify(model));
-        data.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped };
+        data.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped }; run.model = data.model; // kept even if the page has to be opened again
       }
     }
     /* 3D and animated canvases redraw forever, and without a graphics card a screenshot can wait for ever.
@@ -228,6 +247,8 @@ async function once(url, dir, say, follow) {
     if (data.under) await shoot('under', ['[data-td="1"]:not([data-td-under])', '[data-td="2"]', '[data-td-over]']);
     await shoot('1', ['[data-td="2"]']);
     await shoot('2', []);
+    clearTimeout(run.timer);
+    if (run.flat) { if (run.model) data.model = run.model; else data.heavy = run.meshes || 1; }
     stop();
     /* The photos are done, so now the page can be read more deeply. If any of this fails, the capture is still good. */
     say('Reading how it moves and what it is built with');
