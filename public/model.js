@@ -6,7 +6,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 /* Used only where the site's own colours couldn't be read */
 const TINTS = ['#e4572e', '#f2a541', '#f3d34a', '#6bbf59', '#2a9d8f', '#4aa3df', '#5468d4', '#a05fc9', '#e0719c', '#b98b5e', '#d9d4c7', '#7f8fa6'];
 
-export async function openModel(host, at, onPick, onHover, progress = () => { }) {
+export async function openModel(host, at, onPick, onHover, progress = () => { }, room = () => [0, 0]) {
   const meta = await (await fetch(at('scene.json'))).json();
   const res = await fetch(at('scene.bin')), total = +res.headers.get('content-length') || 0, rd = res.body.getReader(), bits = [];
   let got = 0; for (;;) { const { value, done } = await rd.read(); if (done) break; bits.push(value); got += value.length; progress(got, total); }
@@ -75,13 +75,15 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.dampingFactor = .08; controls.zoomToCursor = true; controls.autoRotateSpeed = 1.4;
   const aim = { target: null, pos: null }, dir = V(.55, .6, .85).normalize();
+  /* The title and the buttons lie over the picture, so the scene sits in the space between them */
+  const shift = () => { const w = host.clientWidth, h = host.clientHeight, [a, b] = room(); camera.setViewOffset(w, h, 0, -Math.round((a - b) / 2), w, h); }, tight = () => { const h = Math.max(1, host.clientHeight), [a, b] = room(); return h / Math.max(h * .5, h - (a + b) * .55); };
   /* Frame what's there at the current burst amount, ignoring a few far strays */
   function frameAll(now) {
     const e = ease(want), list = pieces.filter(p => p.shown && !p.backdrop), use = list.length ? list : pieces.filter(p => p.shown);
     const cut = use.length > 30 ? .05 : 0, lo = [], hi = [];
     for (const k of ['x', 'y', 'z']) { const a = use.map(p => p.box.min[k] + p.to[k] * e).sort((x, y) => x - y), b = use.map(p => p.box.max[k] + p.to[k] * e).sort((x, y) => x - y); lo.push(a[Math.floor(a.length * cut)]); hi.push(b[Math.ceil(b.length * (1 - cut)) - 1]); }
     const a = V(...lo), b = V(...hi), t = a.clone().add(b).multiplyScalar(.5), r = Math.max(a.distanceTo(b) / 2, 1e-6), half = camera.fov / 2 * Math.PI / 180;
-    const d = r / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))) * (use.length > 30 ? .88 : .97);
+    const d = r / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))) * (use.length > 30 ? .88 : .97) * tight();
     camera.near = d / 2000; camera.far = d * 200; camera.updateProjectionMatrix(); R = r * 2;
     sun.target.position.copy(t); sun.position.copy(t).add(V(3, 5, 4).normalize().multiplyScalar(r * 3)); const sc = sun.shadow.camera; sc.left = sc.bottom = -r * 1.1; sc.right = sc.top = r * 1.1; sc.near = r; sc.far = r * 5; sc.updateProjectionMatrix(); sun.shadow.normalBias = r * .004;
     const from = now ? dir : camera.position.clone().sub(controls.target).normalize(), pos = t.clone().addScaledVector(from, d);
@@ -116,7 +118,7 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
     if (i >= 0) { const p = pieces[i]; aim.target = place(p); aim.pos = aim.target.clone().addScaledVector(camera.position.clone().sub(controls.target).normalize(), p.size * 1.9 * Math.max(1, 1.15 / camera.aspect)); } else frameAll();
     go();
   }
-  const ro = new ResizeObserver(() => { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); go(); });
+  const ro = new ResizeObserver(() => { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; shift(); go(); });
   const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
   function frame(t) {
     raf = 0; if (!alive) return;
@@ -141,7 +143,7 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
     reset() { sel = -1; look(); frameAll(true); go(); },
     pick,
     /* A picture of what is on screen now */
-    shot() { renderer.render(scene, camera); return createImageBitmap(renderer.domElement); },
+    shot() { camera.clearViewOffset(); renderer.render(scene, camera); const p = createImageBitmap(renderer.domElement); shift(); return p.finally(go); },
     close() { alive = false; ro.disconnect(); controls.dispose(); maps.forEach(m => m.dispose()); pieces.forEach(p => { p.mesh.geometry.dispose(); p.mat.dispose(); }); renderer.dispose(); renderer.forceContextLoss(); el.remove(); },
   };
 }

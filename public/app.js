@@ -1,6 +1,6 @@
 /* The stage: turns a captured site (site.json plus one photo per layer) into slabs you can pull apart. */
 import { cut, write } from '/component.js';
-import { addPart, example, openLab, openMash, tray } from '/lab.js';
+import { addPart, example, loadFonts, openLab, openMash, tray } from '/lab.js';
 const $ = s => document.querySelector(s), stage = $('#stage'), scene = $('#scene'), side = $('#side'), tip = $('#tip'), pull = $('#pull'), boom = $('#boom'), note = $('#note');
 let DARK = .8; { const m = matchMedia('(prefers-color-scheme:dark)'), f = () => { DARK = m.matches ? .8 : .42; }; f(); m.addEventListener('change', f); }
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -118,7 +118,7 @@ function targets(){if(!parts.length)return;const tops=parts.filter(p=>!p.depth&&
     else{p.tx=p.cx;p.ty=p.cy+(tops.indexOf(p)-(tops.length-1)/2)*95*e}}}
 function fit(){const a=want.tilt*rad,b=want.spin*rad;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
   for(const p of parts)for(const sx of[-.5,.5])for(const sy of[-.5,.5]){const X=p.tx+sx*p.w-(!p.depth&&sx<0?330*p.e:0),Y=p.ty+sy*p.h,x=X*Math.cos(b)-Y*Math.sin(b),yy=X*Math.sin(b)+Y*Math.cos(b),y=yy*Math.cos(a)-p.tz*Math.sin(a);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-  const W=stage.clientWidth,H=stage.clientHeight,room=W>820&&!mode?clamp(E,0,1):0,top=($('#head').offsetHeight+30)*(1-room)+96*room,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),Math.max(60,H-top-bot)/(y1-y0))*.95*want.zoom;
+  const W=stage.clientWidth,H=stage.clientHeight,room=W>820&&!mode?clamp(E,0,1):0,top=($('#head').offsetHeight+30)*(1-room)+112*room,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),Math.max(60,H-top-bot)/(y1-y0))*.95*want.zoom;
   return{s,ox:-(x0+x1)/2*s+room*Math.min(W*.075,Math.max(0,(W-(x1-x0)*s)/2-20))+want.px,oy:-(y0+y1)/2*s+(top-bot)/2+want.py}}
 /* Zoom keeps whatever is under the pointer in place */
 const EYE=5000,NEAR=EYE/4100; // the eye's distance (perspective in style.css); an open part floats 900 closer
@@ -132,7 +132,7 @@ function zoomAt(k,cx,cy,p){const r=stage.getBoundingClientRect(),x=cx-r.left-r.w
 function pan(dx,dy){if(sel){if(close.z>1){close.x+=dx/NEAR;close.y+=dy/NEAR}}else{const w=stage.clientWidth*want.zoom,h=stage.clientHeight*want.zoom;want.px=clamp(want.px+dx,-w,w);want.py=clamp(want.py+dy,-h,h)}go()}
 function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.1);last=t;
   if(spinning)want.spin+=dt*16;
-  scene.classList.toggle('apart',E>.12);stage.classList.toggle('near',!!mode||!!sel||want.zoom>1.15);
+  scene.classList.toggle('apart',E>.12);stage.classList.toggle('near',!!mode||!!sel||want.zoom>1.15);stage.classList.toggle('over',!mode&&(want.zoom>1.15||(!!sel&&close.z>1.05)));
   targets();const g=fit(),m=calm?1:1-Math.exp(-dt*7);let busy=spinning;
   for(const[k,v]of[['tilt',want.tilt],['spin',want.spin],['s',g.s],['ox',g.ox],['oy',g.oy]]){const d=v-cam[k];cam[k]+=d*m;if(Math.abs(d)>(k==='s'?.0004:.05))busy=true}
   scene.style.transform=`translate3d(${cam.ox}px,${cam.oy}px,0) scale3d(${cam.s},${cam.s},${cam.s}) rotateX(${cam.tilt}deg) rotateZ(${cam.spin}deg)`;
@@ -213,7 +213,7 @@ function list() {
   tree.replaceChildren(...order.map(p => tree.children[p.i]).map(n => n));
   const names = (site.built || []).filter(b => !/Hosting|Fonts|Server/.test(b.kind)).slice(0, 3).map(b => b.name).join(', ');
   const why = site.cut ? 'This page is extremely long, so only the first part of it is shown.' : names ? `Built with ${names}.` : 'Pick one here or on the stage.';
-  const body = { Parts: () => [...burst3d(), ...again(), ...shelf(), mashRow(), help(), tree], Style: () => styleTab(), 'Built with': () => builtTab() }[view]();
+  const body = { Parts: () => [...burst3d(), ...again(), ...shelf(), mashRow(), help(), el('h3', { className: 'parts', textContent: 'All parts' }), tree], Style: () => styleTab(), 'Built with': () => builtTab() }[view]();
   side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: why }), views(), ...body); side.scrollTop = 0;
 }
 /* ---------- Style and Built with ---------- */
@@ -226,9 +226,9 @@ function styleTab() {
   const slug = f => f.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), quote = f => /^[\w-]+$/.test(f) ? f : `"${f}"`;
   const css = `:root {\n  /* Colours */\n${st.colours.map((c, i) => `  --${c.use}-${st.colours.slice(0, i + 1).filter(x => x.use === c.use).length}: ${c.h};`).join('\n')}\n\n  /* Type */\n${st.fonts.map((f, i) => `  --font-${i + 1}: ${quote(f.name)}, sans-serif;`).join('\n')}\n${[...new Set(st.fonts.flatMap(f => f.sizes.map(z => z.size)))].sort((a, b) => b - a).map(n => `  --size-${n}: ${n}px;`).join('\n')}\n\n  /* Spacing and corners */\n${st.spacing.map(n => `  --space-${n}: ${n}px;`).join('\n')}\n${st.corners.map((c, i) => `  --corner-${i + 1}: ${c === 'Fully round' ? '999px' : c};`).join('\n')}${st.shadows.length ? '\n\n  /* Shadows */\n' + st.shadows.map((x, i) => `  --shadow-${i + 1}: ${x};`).join('\n') : ''}\n}`;
   const go = el('button', { className: 'go', textContent: 'Copy as CSS variables' }); go.onclick = () => copy(go, css);
-  const big = Math.max(...st.fonts.flatMap(f => f.sizes.map(z => z.size)), 1);
+  const big = Math.max(...st.fonts.flatMap(f => f.sizes.map(z => z.size)), 1); loadFonts((site.fonts || []).filter(u => /^https:\/\/fonts\.googleapis\.com\/css[^\s"'<>]*$/.test(u)));
   const out = [el('div', { className: 'row' }, go), el('h3', { textContent: 'Colours' }), el('div', { className: 'palette' }, ...st.colours.map(c => { const b = swatch(c.h); b.title = `Used for ${c.use}`; return b; })), el('h3', { textContent: 'Type' })];
-  for (const f of st.fonts) out.push(el('p', { className: 'font', textContent: f.name }), el('ul', { className: 'sizes' }, ...f.sizes.map(z => { const t = el('b', { textContent: z.tag.match(/^h[1-6]$/) ? 'Heading' : z.tag === 'button' || z.tag === 'a' ? 'Link or button' : 'Text' }); t.style.fontSize = Math.max(12, Math.round(z.size * Math.min(1, 34 / big))) + 'px'; t.style.fontWeight = z.weight; return el('li', {}, t, el('span', { textContent: `${z.size}px, ${z.weight}` })); })));
+  for (const f of st.fonts) out.push(el('p', { className: 'font', textContent: f.name }), el('ul', { className: 'sizes' }, ...f.sizes.map(z => { const t = el('b', { textContent: z.tag.match(/^h[1-6]$/) ? 'Heading' : z.tag === 'button' || z.tag === 'a' ? 'Link or button' : 'Text' }); t.style.fontSize = Math.max(12, Math.round(z.size * Math.min(1, 34 / big))) + 'px'; t.style.fontWeight = z.weight; t.style.fontFamily = `"${f.name.replace(/["\\]/g, '')}", "Familjen Grotesk", sans-serif`; return el('li', {}, t, el('span', { textContent: `${z.size}px, ${z.weight}` })); })));
   if (st.spacing.length) out.push(el('h3', { textContent: 'Spacing' }), el('div', { className: 'gaps' }, ...st.spacing.map(n => { const bar = el('i'); bar.style.width = Math.min(n, 120) * .8 + 'px'; return el('div', {}, bar, el('span', { textContent: n + 'px' })); })));
   if (st.corners.length) out.push(el('h3', { textContent: 'Corners' }), el('div', { className: 'corners' }, ...st.corners.map(c => { const i = el('i'); i.style.borderTopLeftRadius = c === 'Fully round' ? '99px' : c; return el('div', {}, i, el('span', { textContent: c })); })));
   return out;
@@ -272,7 +272,7 @@ function promptFor(p, code) {
 }
 /* Captures made before parts could be copied exactly still have their older code */
 const olderCode = p => ({ React: p.code.React, HTML: p.code.HTML, CSS: p.code.CSS });
-const AI = 'Prompt for AI', KINDS = ['HTML', 'React', 'Tailwind', 'CSS', AI];
+const AI = 'AI prompt', KINDS = ['HTML', 'React', 'Tailwind', 'CSS', AI];
 /* The code box, shared by a part's page and the playground. part() gives the part as it is right now. */
 function codeBox(p, part, old) {
   const kinds = old ? ['React', 'CSS', 'HTML', AI] : KINDS; if (!kinds.includes(tab)) tab = 'HTML';
@@ -285,15 +285,15 @@ function codeBox(p, part, old) {
   const HINT = { HTML: 'One block that works on its own. Paste it into any page.', React: 'One file that works on its own. Save it as a .jsx file.', Tailwind: 'Needs Tailwind CSS 4 in your project.', CSS: 'Only the styles.', [AI]: 'A ready-made message. Paste it into Claude or ChatGPT, and it will write a finished version of this part.' };
   const show = () => { const ai = tab === AI; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); pre.classList.toggle('words', ai); menu.hidden = !ai; fill(); pre.scrollTop = 0; clearTimeout(cc.wait); cc.textContent = ai ? 'Copy prompt' : 'Copy code'; delete cc.dataset.t; hint.textContent = old && !ai ? 'Placeholder words and pictures are used, so you can add your own.' : HINT[tab]; }; show();
   cc.onclick = async () => { const ok = await copy(cc, text()); if (ok) hint.textContent = tab === AI ? 'Copied. Now paste it into Claude or ChatGPT.' : 'Copied. Paste it into your project.'; else { pre.textContent = text(); getSelection().selectAllChildren(pre); hint.textContent = 'Your browser blocked copying. The text is selected for you: press Ctrl+C, or Cmd+C on a Mac.'; } };
-  let wait = 0; return { box: el('div', { className: 'code' }, el('h3', { textContent: 'Code' }), el('div', { className: 'row' }, ...tabs), hint, menu, el('div', { className: 'row' }, cc), pre), refresh() { clearTimeout(wait); wait = setTimeout(fill, 160); } };
+  let wait = 0; return { box: el('div', { className: 'code' }, el('h3', { textContent: 'Code' }), el('div', { className: 'views tabs' }, ...tabs), hint, menu, el('div', { className: 'row' }, cc), pre), refresh() { clearTimeout(wait); wait = setTimeout(fill, 160); } };
 }
 
 /* ---------- Playground and mashup ---------- */
-const labUi = { top: () => $('#head').offsetHeight + 20, label: () => label(), copy };
+const labUi = { top: () => $('#head').offsetHeight + 20, bar: () => $('#bar').offsetHeight + 34, label: () => label(), copy };
 /* "Add to mashup", and once pressed, the way there */
-function adder(part) {
+function adder(part, first) {
   const add = el('button', { textContent: 'Add to mashup' }), see = el('button', { className: 'clear', hidden: true });
-  add.onclick = () => { const ok = addPart(part()); count(); add.textContent = ok ? 'Added' : 'The mashup is full'; clearTimeout(add.wait); add.wait = setTimeout(() => { add.textContent = 'Add to mashup'; }, 1600); see.hidden = false; see.textContent = `See your mashup (${tray.items.length})`; }; see.onclick = () => enterMash(); return el('div', { className: 'row add' }, add, see);
+  add.onclick = () => { const ok = addPart(part()); count(); add.textContent = ok ? 'Added' : 'The mashup is full'; clearTimeout(add.wait); add.wait = setTimeout(() => { add.textContent = 'Add to mashup'; }, 1600); see.hidden = false; see.textContent = `See your mashup (${tray.items.length})`; }; see.onclick = () => enterMash(); return el('div', { className: 'add' }, el('div', { className: 'row' }, ...(first ? [first] : []), add), see);
 }
 const count = () => { const n = tray.items.length, b = $('#mash'); b.hidden = !n; b.textContent = `Mashup (${n})`; };
 function enterLab(p, part) {
@@ -310,7 +310,7 @@ function detail(p) {
   const back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
   const dl = el('dl', {}, ...[...p.rows, ...(p.kids.length ? [['Inside', [...new Set(p.kids.map(k => k.name))].join(', ')]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
   const drawn = /^(3D scene|Live background|Canvas|Video)$/.test(p.name), part = !drawn && site.grab ? cut(site, p, siteName()) : null, usable = part && !part.big, acts = [];
-  if (usable) { const go = el('button', { className: 'go', textContent: 'Open in playground' }); go.onclick = () => enterLab(p, part); acts.push(el('div', { className: 'row' }, go), adder(() => part)); }
+  if (usable) { const go = el('button', { className: 'go', textContent: 'Open in playground' }); go.onclick = () => enterLab(p, part); acts.push(adder(() => part, go)); }
   const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' || p.name === 'Live background' ? burst3d() : []), ...acts, dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
   if (usable) out.push(codeBox(p, () => part).box);
   else if (p.code && !p.code.big) out.push(el('p', { className: 'miss hint', textContent: 'This site was captured before parts could be copied exactly. Capture it again for the playground and better code.' }), codeBox(p, null, olderCode(p)).box);
@@ -368,15 +368,15 @@ function burst3d() {
 const pieceName = p => p.name || `${p.shape && p.shape !== 'Buffer' ? p.shape : 'Object'} ${p.i + 1}`;
 async function enterModel() {
   if (mode) return; mode = 'model'; const my = ++visit3d; if (sel) pick(null);
-  scene.style.display = 'none'; host.hidden = false; stage.classList.add('near'); stage.classList.add('busy'); say('Loading the 3D scene…');
+  scene.style.display = 'none'; host.hidden = false; stage.classList.add('near', 'in3d', 'busy'); say('Loading the 3D scene…');
   try {
-    const opened = await import('/model.js').then(m => m.openModel(host, n => urlOf(siteId, n), i => i >= 0 ? pieceDetail(i) : pieceList(), hover3d, (a, b) => my === visit3d && say(`Loading the 3D scene… ${(a / 1e6).toFixed(1)}${b ? ' of ' + (b / 1e6).toFixed(1) : ''} MB`)));
+    const opened = await import('/model.js').then(m => m.openModel(host, n => urlOf(siteId, n), i => i >= 0 ? pieceDetail(i) : pieceList(), hover3d, (a, b) => my === visit3d && say(`Loading the 3D scene… ${(a / 1e6).toFixed(1)}${b ? ' of ' + (b / 1e6).toFixed(1) : ''} MB`), () => [$('#head').offsetHeight + 24, $('#bar').offsetHeight + 30]));
     if (my !== visit3d) return opened.close(); // went back, or opened another site, while this was loading
     model = opened; say(''); seek = ''; pieceList(); burstSoon();
   } catch (e) { console.error(e); if (my !== visit3d) return; say('The 3D scene could not be shown in this browser.', true); leaveModel(); }
   stage.classList.remove('busy'); label();
 }
-function leaveModel() { visit3d++; stage.classList.remove('busy', 'inlab', 'inmash'); spinning = false; $('#spin').setAttribute('aria-pressed', false); if (/^Loading the 3D/.test(note.textContent)) say(''); model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
+function leaveModel() { visit3d++; stage.classList.remove('busy', 'inlab', 'inmash', 'in3d', 'blank'); spinning = false; $('#spin').setAttribute('aria-pressed', false); if (/^Loading the 3D/.test(note.textContent)) say(''); model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
 function hover3d(i, e) {
   if (i < 0 || !model) { tip.style.display = 'none'; stage.style.cursor = ''; return; }
   const p = model.pieces[i], r = stage.getBoundingClientRect(); stage.style.cursor = 'pointer';

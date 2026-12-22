@@ -4,7 +4,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const BASE = ':host{all:initial;display:block;container-type:inline-size}';
 /* Fonts have to be loaded by the page itself; a part's own box can't do it */
-const loadFonts = urls => { for (const u of urls) if (![...document.head.querySelectorAll('link')].some(l => l.href === u)) document.head.append(el('link', { rel: 'stylesheet', href: u })); };
+export const loadFonts = urls => { for (const u of urls) if (![...document.head.querySelectorAll('link')].some(l => l.href === u)) document.head.append(el('link', { rel: 'stylesheet', href: u })); };
 const FONTS = [['', 'As it is'], ['Inter', 'Inter'], ['Poppins', 'Poppins'], ['Space Grotesk', 'Space Grotesk'], ['Playfair Display', 'Playfair Display'], ['Baloo 2', 'Baloo 2'], ['JetBrains Mono', 'JetBrains Mono']];
 const fontValue = f => f ? `"${f}", sans-serif` : '';
 
@@ -25,7 +25,7 @@ export function openLab(host, side, part, ui) {
   const roomy = part.inline ? Math.max(part.w + 40, 420) : part.w, most = Math.max(1200, roomy), least = Math.min(280, roomy); width = roomy; mat.style.background = part.back;
   const byId = i => { let r = null; walk(now.root, n => { if (n.i === i) r = n; }); return r; }, parentOf = i => { let r = null; walk(now.root, (n, up) => { if (n.i === i) r = up; }); return r; };
   function fit() {
-    const W = host.clientWidth, H = host.clientHeight, top = ui.top() + 12, bot = 110, pad = 36; box.style.width = width + 'px'; mat.style.padding = pad + 'px';
+    const W = host.clientWidth, H = host.clientHeight, top = ui.top() + 12, bot = 128, pad = 36; box.style.width = width + 'px'; mat.style.padding = pad + 'px';
     const w = width + pad * 2, h = mat.offsetHeight, s = Math.min(1.35, (W - 40) / w, Math.max(120, H - top - bot) / h); mat.style.transform = `translate(-50%,-50%) scale(${s})`; mat.style.top = `${top + (H - top - bot) / 2}px`;
   }
   function draw() {
@@ -84,7 +84,10 @@ export function openMash(host, side, ui) {
   }
   let s = 1;
   function place() {
-    const W = host.clientWidth, H = host.clientHeight, top = ui.top() + 10, room = Math.max(120, H - top - 84), h = sheet.offsetHeight, wide = (W - 48) / 1200; s = E > .05 ? Math.min(wide * .72, room / h * .95) : clamp(room / h, wide * .5, wide); const over = Math.max(0, h * s - room); pan = clamp(pan, 0, over);
+    const W = host.clientWidth, H = host.clientHeight, top = ui.top() + 6, bar = ui.bar(), room = Math.max(120, H - top - bar), h = sheet.offsetHeight, wide = (W - 48) / 1200; s = E > .05 ? Math.min(wide * .72, room / h * .95) : clamp(room / h, W < 600 || matchMedia('(pointer:coarse)').matches ? .1 : wide * .6, wide); /* touch screens have no wheel to scroll with, so they see the whole page */ const over = Math.max(0, h * s - room); pan = clamp(pan, 0, over);
+    /* A page taller than the space scrolls inside it, and fades out before it reaches the controls */
+    host.style.maskImage = E <= .05 && over > 1 ? `linear-gradient(#0000 ${top - 14}px, #000 ${top}px, #000 ${H - bar - 26}px, #0000 ${H - bar}px)` : '';
+    host.parentElement.classList.toggle('blank', !tray.items.length);
     sheet.style.transform = `translate(-50%,-50%) translateY(${E > .05 ? 0 : over / 2 - pan}px) scale(${s}) rotateX(${tilt}deg) rotateZ(${spin}deg)`; sheet.style.top = top + room / 2 + 'px';
     [...sheet.querySelectorAll('.slot')].forEach((x, i) => { if (x !== drag?.slot) x.style.transform = `translateZ(${E * (90 + i * 70)}px)`; x.classList.toggle('up', E > .05); });
   }
@@ -103,18 +106,18 @@ export function openMash(host, side, ui) {
     const top = side.scrollTop, back = button('Back to the site', ui.back); back.id = 'back'; const n = tray.items.length, from = new Set(tray.items.map(i => i.part.from)).size;
     const list = el('ol', { className: 'pieces' }, ...tray.items.map((it, i) => {
       const act = (t, name, f, off) => { const b = button(t, f); b.setAttribute('aria-label', `${name}: ${it.part.title}`); b.title = name; b.disabled = !!off; return b; };
-      const li = el('li', {}, el('div', {}, el('b', { textContent: it.part.title }), el('span', { textContent: 'from ' + it.part.from })), choice('', [['full', 'Full'], ['half', 'Half'], ['third', 'Third'], ['small', 'Its own size']], it.size, v => { it.size = v; keep(); build(); }), act('↑', 'Move up', () => move(i, i - 1), !i), act('↓', 'Move down', () => move(i, i + 1), i === n - 1), act('×', 'Remove', () => { tray.items.splice(i, 1); chosen = -1; keep(); ui.count(); build(); panel(); }));
+      const li = el('li', {}, el('div', {}, el('b', { textContent: it.part.title }), el('span', { textContent: 'from ' + it.part.from })), choice('', [['full', 'Full'], ['half', 'Half'], ['third', 'Third'], ['small', 'Auto']], it.size, v => { it.size = v; keep(); build(); }), act('↑', 'Move up', () => move(i, i - 1), !i), act('↓', 'Move down', () => move(i, i + 1), i === n - 1), act('×', 'Remove', () => { tray.items.splice(i, 1); chosen = -1; keep(); ui.count(); build(); panel(); }));
       li.querySelector('select').setAttribute('aria-label', `Width of ${it.part.title}`); if (i === chosen) li.className = 'on'; return li;
     }));
     const body = n ? [list, el('div', { className: 'wells' }, well('Page colour', look.back, v => { look.back = v; keep(); sheet.style.background = v; })), slider('Gap', 0, 120, 4, look.gap, v => v + ' px', v => { look.gap = v; keep(); build(); }), choice('Font', [['', 'As they are'], ...FONTS.slice(1)], look.font, v => { look.font = v; keep(); build(); }),
       el('div', { className: 'row' }, button('Copy the page', b => ui.copy(b, whole()), 'go')), el('div', { className: 'row' }, button('Open full size', () => { const u = file(); window.open(u, '_blank', 'noopener'); setTimeout(() => URL.revokeObjectURL(u), 60000); }), button('Download', () => { const u = file(); el('a', { href: u, download: 'my-mashup.html' }).click(); setTimeout(() => URL.revokeObjectURL(u), 10000); }), button('Clear all', () => { tray.items = []; chosen = -1; keep(); ui.count(); build(); panel(); })),
       el('p', { className: 'miss', textContent: 'The designs belong to the sites they came from. Use this for ideas, and swap in your own words, pictures and brand before you publish.' })]
       : [el('p', { className: 'miss', textContent: 'Open any part of any site and press Add to mashup. Then come back here to arrange them into one page.' }), el('div', { className: 'row', style: 'margin-top:16px' }, button('Show me an example', async () => { await ui.example(); ui.count(); build(); panel(); show(); }, 'go'))];
-    side.replaceChildren(back, el('h2', { textContent: 'Mashup' }), el('p', { className: 'why', textContent: n ? `${n} part${n > 1 ? 's' : ''} from ${from} site${from > 1 ? 's' : ''}, in one real page. Drag a part onto another to move it there. Scroll to see the rest of the page.` : 'Build one page from parts of different sites.' }), ...body); side.scrollTop = top;
+    side.replaceChildren(back, el('h2', { textContent: 'Mashup' }), el('p', { className: 'why', textContent: n ? `${n} part${n > 1 ? 's' : ''} from ${from} site${from > 1 ? 's' : ''}, in one real page. Drag a part onto another to move it.` : 'Build one page from parts of different sites.' }), ...body); side.scrollTop = top;
   }
   /* The parts fly in and land */
   function show() { if (!tray.items.length || calm) return; sheet.classList.add('hand'); setE(1); ui.label(); setTimeout(() => { sheet.classList.remove('hand'); setTimeout(() => { setE(0); ui.label(); }, 450); }, 60); }
-  const ro = new ResizeObserver(place); ro.observe(host); ro.observe(sheet); build(); panel(); side.scrollTop = 0; show();
+  const ro = new ResizeObserver(place); ro.observe(host); ro.observe(sheet); sheet.classList.add('hand'); build(); panel(); side.scrollTop = 0; requestAnimationFrame(() => { if (!E) sheet.classList.remove('hand'); }); show();
   const spinOn = on => { cancelAnimationFrame(spinning); spinning = 0; sheet.classList.toggle('hand', !!on); if (!on) return; if (E < .05) { setE(1); ui.label(); } let last = performance.now(); const f = t => { spin += (t - last) / 1000 * 16; last = t; place(); spinning = requestAnimationFrame(f); }; spinning = requestAnimationFrame(f); };
-  return { kind: 'mash', get E() { return E; }, setE, spin: spinOn, reset() { spinOn(false); pan = 0; tilt = spin = 0; setE(E); }, pick() { chosen = -1; build(); }, list: panel, close() { spinOn(false); ro.disconnect(); for (const [k, f] of [['pointerdown', downOn], ['pointermove', moveOn], ['pointerup', upOn], ['pointercancel', upOn], ['wheel', wheel]]) host.removeEventListener(k, f); host.replaceChildren(); host.className = ''; } };
+  return { kind: 'mash', get E() { return E; }, setE, spin: spinOn, reset() { spinOn(false); pan = 0; tilt = spin = 0; setE(E); }, pick() { chosen = -1; build(); }, list: panel, close() { spinOn(false); ro.disconnect(); for (const [k, f] of [['pointerdown', downOn], ['pointermove', moveOn], ['pointerup', upOn], ['pointercancel', upOn], ['wheel', wheel]]) host.removeEventListener(k, f); host.style.maskImage = ''; host.replaceChildren(); host.className = ''; } };
 }
