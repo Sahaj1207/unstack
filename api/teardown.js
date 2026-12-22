@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { capture, Friendly } from '../capture.js';
+import { capture, closeBrowser, Friendly } from '../capture.js';
 import { allowed } from '../guard.js';
 
 export const config = { maxDuration: 300 };
@@ -25,9 +25,12 @@ export default async function handler(req, res) {
     seen.push(now); visits.set(who, seen); busy = true;
     try {
       dir = await mkdtemp(path.join(tmpdir(), 'td-'));
-      const t0 = Date.now(), got = await capture(url.href, dir, say => send({ say }));
+      const t0 = Date.now(), job = capture(url.href, dir, say => send({ say }));
+      job.catch(() => { });
+      let timer; const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Friendly('That site is too heavy for this free demo. It may still work if you run Unstack on your own computer.')), 170000); });
+      const got = await Promise.race([job, limit]).finally(() => clearTimeout(timer));
       console.log(`${url.hostname}: ${got.parts.length} parts, ${got.model?.objects || 0} 3D objects, ${Math.round((Date.now() - t0) / 1000)} s, ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
-    } finally { busy = false; }
+    } finally { busy = false; Promise.resolve(closeBrowser()).catch(() => { }); }
     for (const file of await readdir(dir)) { const b = await readFile(path.join(dir, file)); for (let i = 0; i < b.length; i += 196608) await send({ file, data: b.subarray(i, i + 196608).toString('base64') }); }
     await send({ id: createHash('sha256').update(url.href).digest('hex').slice(0, 16) });
   } catch (e) {
