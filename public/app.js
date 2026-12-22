@@ -39,13 +39,13 @@ async function open(id, burst = true) {
     Object.assign(p, { x: p.cx, y: p.cy, z: 0, f: 0, k: 1, vx: 0, vy: 0, vz: 0, vf: 0, stiff: 150 - ((i * 37) % 60) });
   });
   veil = div('', scene); veil.id = 'veil';
-  want.tilt = want.spin = cam.tilt = cam.spin = 0; want.zoom = 1; plan(); setE(0); targets(); for (const p of parts) { p.x = p.tx; p.y = p.ty; } Object.assign(cam, fit()); list();
+  want.tilt = want.spin = cam.tilt = cam.spin = 0; want.zoom = 1; want.px = want.py = 0; plan(); setE(0); targets(); for (const p of parts) { p.x = p.tx; p.y = p.ty; } Object.assign(cam, fit()); list();
   if (burst) setTimeout(() => { if (my === turn && E === 0 && !mode) setE(1, true); }, calm ? 0 : 800);
   return true;
 }
 
 /* ---------- Motion ---------- */
-const cam={tilt:0,spin:0,s:.3,ox:0,oy:0},want={tilt:0,spin:0,zoom:1};let E=0,sel=null,hot=null,spinning=false,raf=0,last=0;
+const cam={tilt:0,spin:0,s:.3,ox:0,oy:0},want={tilt:0,spin:0,zoom:1,px:0,py:0},close={z:1,x:0,y:0};/* close: zoom on the part that is open */let E=0,sel=null,hot=null,spinning=false,raf=0,last=0;
 const LIFT=[0,150,280,390],rad=Math.PI/180,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const unview=(x,y,z)=>{const a=cam.tilt*rad,b=cam.spin*rad,y1=y*Math.cos(a)+z*Math.sin(a),z1=-y*Math.sin(a)+z*Math.cos(a);return[x*Math.cos(b)+y1*Math.sin(b),-x*Math.sin(b)+y1*Math.cos(b),z1]};
 /* Long pages are laid out in columns, like sheets on a table, so they stay big enough to read */
@@ -64,15 +64,25 @@ function targets(){if(!parts.length)return;const tops=parts.filter(p=>!p.depth&&
 function fit(){const a=want.tilt*rad,b=want.spin*rad;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
   for(const p of parts)for(const sx of[-.5,.5])for(const sy of[-.5,.5]){const X=p.tx+sx*p.w-(!p.depth&&sx<0?330*p.e:0),Y=p.ty+sy*p.h,x=X*Math.cos(b)-Y*Math.sin(b),yy=X*Math.sin(b)+Y*Math.cos(b),y=yy*Math.cos(a)-p.tz*Math.sin(a);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
   const W=stage.clientWidth,H=stage.clientHeight,top=$('#head').offsetHeight+30,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),Math.max(60,H-top-bot)/(y1-y0))*.93*want.zoom;
-  return{s,ox:-(x0+x1)/2*s,oy:-(y0+y1)/2*s+(top-bot)/2}}
+  return{s,ox:-(x0+x1)/2*s+want.px,oy:-(y0+y1)/2*s+(top-bot)/2+want.py}}
+/* Zoom keeps whatever is under the pointer in place */
+const EYE=5000,NEAR=EYE/4100; // the eye's distance (perspective in style.css); an open part floats 900 closer
+function zoomAt(k,cx,cy,p){const r=stage.getBoundingClientRect(),x=cx-r.left-r.width/2,y=cy-r.top-r.height/2;
+  if(sel){const z=clamp(close.z*k,1,8),q=z/close.z,n=EYE/(4100-(p?p.depth-sel.depth:0)*22),X=x/n,Y=y/n;close.x=X-(X-close.x)*q;close.y=Y-(Y-close.y)*q;close.z=z;if(z===1)close.x=close.y=0;return go()}
+  const a=fit(),z=clamp(want.zoom*k,.5,12),q=z/want.zoom;want.zoom=z;const b=fit();
+  /* Find the point of the tilted page under the pointer, then place the bigger page so that point lands there again */
+  const t=want.tilt*rad,Z=(p?.tz||0)/Math.cos(t),v=(y*(1-a.s*Z/EYE)-a.oy)/(a.s*(1+y*Math.tan(t)/EYE)),d=v*Math.tan(t)+Z,u=(x*(1-a.s*d/EYE)-a.ox)/a.s;
+  want.px+=x*(1-b.s*d/EYE)-b.s*u-b.ox;want.py+=y*(1-b.s*d/EYE)-b.s*v-b.oy;if(z<=1)want.px=want.py=0;go()}
+function pan(dx,dy){if(sel){if(close.z>1){close.x+=dx/NEAR;close.y+=dy/NEAR}}else{const w=stage.clientWidth*want.zoom,h=stage.clientHeight*want.zoom;want.px=clamp(want.px+dx,-w,w);want.py=clamp(want.py+dy,-h,h)}go()}
 function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.033);last=t;
   if(spinning)want.spin+=dt*16;
+  stage.classList.toggle('near',!!mode||!!sel||want.zoom>1.15);
   targets();const g=fit(),m=calm?1:1-Math.exp(-dt*7);let busy=spinning;
   for(const[k,v]of[['tilt',want.tilt],['spin',want.spin],['s',g.s],['ox',g.ox],['oy',g.oy]]){const d=v-cam[k];cam[k]+=d*m;if(Math.abs(d)>(k==='s'?.0004:.05))busy=true}
   scene.style.transform=`translate3d(${cam.ox}px,${cam.oy}px,0) scale3d(${cam.s},${cam.s},${cam.s}) rotateX(${cam.tilt}deg) rotateZ(${cam.spin}deg)`;
   const W=stage.clientWidth,H=stage.clientHeight,at=z=>unview(-cam.ox/cam.s,(-cam.oy)/cam.s,z/cam.s);
-  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},big=q=>Math.min(W*.8/q.w,Math.max(90,H-230)/q.h,1.5)*.8;
-  for(const p of parts){const on=!!sel&&inside(p);if(on)p.lead=sel;const q=p.lead||p,K=big(q);let x=p.tx,y=p.ty,z=p.tz;if(on)[x,y,z]=unview((-cam.ox+(p.cx-q.cx)*K)/cam.s,(-cam.oy+(p.cy-q.cy)*K)/cam.s,(900+(p.depth-q.depth)*22)/cam.s);
+  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},big=q=>Math.min(W*.8/q.w,Math.max(90,H-230)/q.h,1.5)*.8*close.z;
+  for(const p of parts){const on=!!sel&&inside(p);if(on)p.lead=sel;const q=p.lead||p,K=big(q);let x=p.tx,y=p.ty,z=p.tz;if(on)[x,y,z]=unview((-cam.ox+close.x+(p.cx-q.cx)*K)/cam.s,(-cam.oy+close.y+(p.cy-q.cy)*K)/cam.s,(900+(p.depth-q.depth)*22)/cam.s);
     if(calm){p.x=x;p.y=y;p.z=z;p.f=+on}else{const n=Math.ceil(dt/.009),h=dt/n,k=on?90:p.stiff,c=on?17:14;for(let i=0;i<n;i++)for(const[a,v,q]of[['x','vx',x],['y','vy',y],['z','vz',z],['f','vf',+on]]){p[v]+=((q-p[a])*k-p[v]*(a==='f'?20:c))*h;p[a]+=p[v]*h}
       if(Math.abs(x-p.x)+Math.abs(y-p.y)+Math.abs(z-p.z)>.3||Math.abs(p.vx)+Math.abs(p.vy)+Math.abs(p.vz)>2||Math.abs(p.f-on)>.002)busy=true}
     const f=clamp(p.f,0,1),k=1+(K/cam.s-1)*f;
@@ -84,20 +94,42 @@ const go=()=>{if(!raf)raf=requestAnimationFrame(frame)};
 const label=()=>{const v=mode?model?.E??0:E;boom.textContent=v>.5?'Put together':'Burst apart';pull.value=Math.round(v*100)};
 /* long pages lie across the stage so they stay big */
 const lean=()=>cols<2&&site.height/site.width>2.1&&stage.clientWidth>stage.clientHeight?-62:-34;
-function setE(v,view){E=v;pull.value=Math.round(v*100);label();if(view){want.zoom=1;want.tilt=v>.5?54:0;want.spin=v>.5?lean():0}go()}
+function setE(v,view){E=v;pull.value=Math.round(v*100);label();if(view){want.zoom=1;want.px=want.py=0;want.tilt=v>.5?54:0;want.spin=v>.5?lean():0}go()}
 
 
 /* ---------- Side panel. Everything from a site is written as text, never as markup. ---------- */
 let tab = 'React';
 async function copy(b, text) { const was = b.dataset.t ??= b.textContent; try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; } setTimeout(() => b.textContent = was, 1500); }
-const again = () => { if (siteId === 'sample') return []; const b = el('button', { className: 'again', textContent: 'Capture again' }); b.onclick = () => { $('#url').value = site.url; take(site.url, true); }; return [b]; };
+const EXAMPLES = [['sample', 'Kite shop'], ['unstack', 'Unstack itself'], ['probe', '3D space probe']], isExample = id => EXAMPLES.some(e => e[0] === id);
+/* Sites taken off the list. On your own computer the captures stay in the data folder; online they are gone. */
+let gone = new Set(); try { gone = new Set(JSON.parse(localStorage.getItem('unstack-hidden') || '[]')); } catch { }
+const keepGone = () => { try { localStorage.setItem('unstack-hidden', JSON.stringify([...gone].slice(-300))); } catch { } };
+function forget(ids) {
+  for (const id of ids) { if (mine.has(id)) { for (const u of Object.values(mine.get(id))) URL.revokeObjectURL(u); mine.delete(id); } else gone.add(id); }
+  keepGone(); sites = sites.filter(s => !ids.includes(s.id));
+  if (ids.includes(siteId)) go2('sample'); else if (!sel && !mode) list();
+}
+function shelf() {
+  const chip = (id, title) => { const b = el('button', { textContent: title }); if (id === siteId) b.setAttribute('aria-current', 'true'); b.onclick = () => go2(id, true); return b; };
+  const own = sites.filter(s => !isExample(s.id)), out = [el('h3', { textContent: 'Examples' }), el('div', { className: 'sites' }, ...EXAMPLES.map(e => chip(...e)))];
+  if (own.length) {
+    const all = el('button', { className: 'clear', textContent: 'Clear all' }); all.onclick = () => forget(own.map(s => s.id));
+    out.push(el('div', { className: 'head' }, el('h3', { textContent: 'Your sites' }), all), el('div', { className: 'sites' }, ...own.map(s => { const x = el('button', { className: 'x', textContent: '×', title: 'Remove' }); x.setAttribute('aria-label', `Remove ${s.title}`); x.onclick = () => forget([s.id]); return el('span', { className: 'own' }, chip(s.id, s.title), x); })));
+  }
+  return out;
+}
+let helpOpen = false;
+function help() {
+  const d = el('details', { className: 'help', open: helpOpen }, el('summary', { textContent: 'How it works' }), el('ol', {}, ...['Paste a link. A hidden browser opens the page and scrolls to the end.', 'It finds the parts, such as the menu, headings, cards and buttons, and photographs each layer.', 'Pull the layers apart, then click any part for its fonts, colours, spacing and code.'].map(t => el('li', { textContent: t }))), el('p', { textContent: 'Copied code uses placeholder words and pictures, so you add your own. Scroll to zoom where you point. Drag to turn. Hold Shift and drag to move.' }));
+  d.ontoggle = () => { helpOpen = d.open; }; return d;
+}
+const again = () => { if (isExample(siteId)) return []; const b = el('button', { className: 'again', textContent: 'Capture again' }); b.onclick = () => { $('#url').value = site.url; take(site.url, true); }; return [b]; };
 function list() {
-  const chips = el('div', { className: 'sites' }, ...sites.map(s => { const b = el('button', { textContent: s.title }); if (s.id === siteId) b.setAttribute('aria-current', 'true'); b.onclick = () => go2(s.id); return b; }));
   const tree = el('ul', { className: 'tree' }, ...parts.map(p => { const b = el('button', {}, el('em', { textContent: p.title || p.name }), el('span', { textContent: `${Math.round(p.w)} × ${Math.round(p.h)}` })); b.onclick = () => pick(p); b.onmouseenter = b.onfocus = () => glow(p); b.onmouseleave = b.onblur = () => glow(null); const li = el('li', { className: 'l' + p.depth }, b); li.style.paddingLeft = p.depth * 18 + 'px'; return li; }));
   /* sections come first in the data; show each one with its own parts under it */
   const order = []; const put = p => { order.push(p); p.kids.forEach(put); }; parts.filter(p => !p.parent).sort((a, b) => a.y0 - b.y0).forEach(put);
   tree.replaceChildren(...order.map(p => tree.children[p.i]).map(n => n));
-  side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: site.cut ? 'This page is extremely long, so only the first part of it is shown.' : 'Pick one here or on the stage.' }), ...burst3d(), chips, ...again(), tree); side.scrollTop = 0;
+  side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: site.cut ? 'This page is extremely long, so only the first part of it is shown.' : 'Pick one here or on the stage.' }), ...burst3d(), ...again(), ...shelf(), help(), tree); side.scrollTop = 0;
 }
 function detail(p) {
   const c = p.code, back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
@@ -116,7 +148,7 @@ function detail(p) {
   side.replaceChildren(...out); side.scrollTop = 0;
 }
 function glow(p){if(hot===p)return;hot?.node.classList.remove('hi');hot=p;p?.node.classList.add('hi')}
-function pick(p){sel=p;glow(null);tip.style.display='none';p?detail(p):list();go()}
+function pick(p){if(p!==sel){close.z=1;close.x=close.y=0}sel=p;glow(null);tip.style.display='none';p?detail(p):list();go()}
 
 /* ---------- The 3D burst ---------- */
 let model = null, visit3d = 0;
@@ -129,7 +161,7 @@ function burst3d() {
 const pieceName = p => p.name || `${p.shape && p.shape !== 'Buffer' ? p.shape : 'Object'} ${p.i + 1}`;
 async function enterModel() {
   if (mode) return; mode = 'model'; const my = ++visit3d; if (sel) pick(null);
-  scene.style.display = 'none'; host.hidden = false; stage.classList.add('busy'); say('Loading the 3D scene…');
+  scene.style.display = 'none'; host.hidden = false; stage.classList.add('near'); stage.classList.add('busy'); say('Loading the 3D scene…');
   try {
     const opened = await import('/model.js').then(m => m.openModel(host, n => urlOf(siteId, n), i => i >= 0 ? pieceDetail(i) : pieceList(), hover3d, (a, b) => my === visit3d && say(`Loading the 3D scene… ${(a / 1e6).toFixed(1)}${b ? ' of ' + (b / 1e6).toFixed(1) : ''} MB`)));
     if (my !== visit3d) return opened.close(); // went back, or opened another site, while this was loading
@@ -173,17 +205,19 @@ function pieceDetail(i) {
 }
 
 /* ---------- Hands ---------- */
-const ptr=new Map();let moved=0,down=null,pinch=0;
+const ptr=new Map();let sliding=false,moved=0,down=null,pinch=0;
 const partAt=e=>{const n=e.target.closest?.('.part');return n?parts[n.dataset.i]:null};
-stage.addEventListener('pointerdown',e=>{if(mode||e.target.closest('#bar,#head form'))return;ptr.set(e.pointerId,e);moved=ptr.size>1?99:0;down=partAt(e);stage.setPointerCapture(e.pointerId);pinch=0});
+stage.addEventListener('pointerdown',e=>{if(mode||e.target.closest('#bar,#head form'))return;ptr.set(e.pointerId,e);sliding=e.button===2||e.shiftKey;moved=ptr.size>1?99:0;down=partAt(e);stage.setPointerCapture(e.pointerId);pinch=0});
 stage.addEventListener('pointermove',e=>{if(mode)return;const o=ptr.get(e.pointerId);
   if(!o){const p=e.target.closest('#bar,#head form')||sel?null:partAt(e);glow(p);tip.style.display=p?'block':'none';if(p){tip.textContent=p.title||p.name;const r=stage.getBoundingClientRect();tip.style.transform=`translate(${clamp(e.clientX-r.left+14,0,r.width-130)}px,${e.clientY-r.top+16}px)`}return}
   const dx=e.clientX-o.clientX,dy=e.clientY-o.clientY;ptr.set(e.pointerId,e);moved+=Math.abs(dx)+Math.abs(dy);
-  if(ptr.size===2){const[a,b]=[...ptr.values()],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinch)want.zoom=clamp(want.zoom*d/pinch,.5,5);pinch=d}
-  else if(moved>5&&!sel){want.spin-=dx*.35;want.tilt=clamp(want.tilt-dy*.3,0,82);tip.style.display='none'}go()});
+  if(ptr.size===2){const[a,b]=[...ptr.values()],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinch)zoomAt(d/pinch,(a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2,down);pinch=d;pan(dx/2,dy/2)}
+  else if(moved>5&&(sel||sliding)){pan(dx,dy);tip.style.display='none'}
+  else if(moved>5){want.spin-=dx*.35;want.tilt=clamp(want.tilt-dy*.3,0,82);tip.style.display='none'}go()});
 const up=e=>{if(!ptr.delete(e.pointerId))return;if(e.type==='pointerup'&&moved<=5){if(sel)down!==sel&&pick(null);else if(down)pick(down)}down=null;pinch=0};
 stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);stage.addEventListener('pointerleave',()=>{if(mode)return;glow(null);tip.style.display='none'});
-stage.addEventListener('wheel',e=>{if(mode)return;e.preventDefault();want.zoom=clamp(want.zoom*Math.exp(-e.deltaY*.0012),.5,5);go()},{passive:false});
+stage.addEventListener('wheel',e=>{if(mode)return;e.preventDefault();zoomAt(Math.exp(-clamp(e.deltaY*(e.deltaMode===1?30:1),-300,300)*(e.ctrlKey?.01:.0016)),e.clientX,e.clientY,partAt(e))},{passive:false});
+stage.addEventListener('contextmenu',e=>e.preventDefault());
 pull.oninput=()=>{if(mode){model?.setE(pull.value/100);label();return}const v=pull.value/100;if(sel)pick(null);if(want.tilt<1&&v>.05){want.tilt=54;want.spin=lean()}setE(v)};
 boom.onclick=()=>{if(mode){model?.setE(model.E>.5?0:1);label();return}if(sel)pick(null);setE(E>.5?0:1,true)};
 $('#spin').onclick=e=>{spinning=!spinning;e.currentTarget.setAttribute('aria-pressed',spinning);model?.spin(spinning);go()};
@@ -193,17 +227,29 @@ const ro=new ResizeObserver(go);ro.observe(stage);
 
 
 /* ---------- Paste a link ---------- */
-const say = (t, bad) => { note.textContent = t; note.classList.toggle('bad', !!bad); };
-const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '5'; const old = sites; sites = await r.json(); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
+const say = (t, bad) => { note.textContent = t; note.classList.toggle('bad', !!bad); if (waiting) { $('#step').textContent = t; far(t); } };
+/* The waiting screen: the step, a bar and the page's first photo. Opening another site puts it away. */
+const waitBox = $('#wait'); let waiting = false, done = 0, goal = 0, creep = 0;
+function far(t) {
+  const n = t.match(/layer (\d+) of (\d+)/); let a = 0;
+  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/3D scene/.test(t)) a = 34; else if (/^Finding/.test(t)) a = 46; else if (n) a = 50 + 42 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
+  if (a > done) { done = a; } goal = Math.min(98, done + (n ? 42 / n[2] : 12));
+}
+function wait(on, shot) {
+  if (shot) { const i = $('#shot'); i.src = 'data:image/jpeg;base64,' + shot; i.hidden = false; return; }
+  waiting = on; waitBox.hidden = !on; stage.classList.toggle('waiting', on); clearInterval(creep);
+  if (on) { done = 2; goal = 8; $('#shot').hidden = true; $('#shot').removeAttribute('src'); $('#fill').style.transform = 'scaleX(.02)'; creep = setInterval(() => { done += (goal - done) * .03; $('#fill').style.transform = `scaleX(${done / 100})`; }, 250); }
+}
+const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '5'; const old = sites; sites = (await r.json()).filter(s => !gone.has(s.id)); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
 let stale = false;
 const OLD = 'An older copy of the server is still running. Close every black window, then double-click start.bat once.';
 /* A site that is one big 3D scene: its flat picture says little, so go straight to the objects */
 const all3d = () => site.model?.objects > 3 && parts.filter(p => !p.depth).length === 1 && parts[0].name === '3D scene';
-async function go2(id) { if (mode) leaveModel(); try { if (!await open(id)) return; say(''); history.replaceState(null, '', '#' + (mine.has(id) ? site.url.replace(/^https:\/\//, '').replace(/\/$/, '') : id)); if (all3d()) await enterModel(); } catch { say('That site could not be shown. Paste its link again.', true); } }
+async function go2(id, asked) { if (asked) wait(false); if (mode) leaveModel(); try { if (!await open(id)) return; say(''); history.replaceState(null, '', '#' + (mine.has(id) ? site.url.replace(/^https:\/\//, '').replace(/\/$/, '') : id)); if (all3d()) await enterModel(); } catch { say('That site could not be shown. Paste its link again.', true); } }
 $('#go').onsubmit = e => { e.preventDefault(); if (matchMedia('(pointer:coarse)').matches) $('#url').blur(); /* put the phone's keyboard away */ const url = $('#url').value.trim(); url ? take(url) : $('#url').focus(); };
 async function take(url, fresh = false) {
   const b = $('#go button'); if (b.disabled) return; b.disabled = true; await refresh().catch(() => { }); if (stale) { b.disabled = false; return say(OLD, true); } if (mode) leaveModel();
-  b.disabled = true; stage.classList.add('busy'); if (sel) pick(null); setE(0, true); say('Starting');
+  b.disabled = true; stage.classList.add('busy'); if (sel) pick(null); setE(0, true); wait(true); say('Starting');
   try {
     let id, err, tell = '', job, got = {}, restarts = 0; const full = new Set(), local = /^(localhost|127\.)/.test(location.hostname);
     /* If the connection drops, come back and carry on with the same capture instead of starting again */
@@ -216,7 +262,7 @@ async function take(url, fresh = false) {
         for (;;) {
           const { value, done } = await rd.read(); if (done) break;
           buf += value; const lines = buf.split('\n'); buf = lines.pop();
-          for (const l of lines) { const m = JSON.parse(l); if (m.job) { if (job && m.job !== job) { if (++restarts > 1) { err = 'That site keeps stopping the free server. It may still work if you run Unstack on your own computer.'; break; } got = {}; full.clear(); } job = m.job; } if (m.say) say(m.say + '…'); if (m.note) tell = m.note; if (m.error) err = m.error; if (m.file) { if (!got[m.file]) say('Bringing it to you…'); (got[m.file] ??= []).push(m.data); if (m.end) full.add(m.file); } if (m.id) id = m.id; }
+          for (const l of lines) { const m = JSON.parse(l); if (m.job) { if (job && m.job !== job) { if (++restarts > 1) { err = 'That site keeps stopping the free server. It may still work if you run Unstack on your own computer.'; break; } got = {}; full.clear(); } job = m.job; } if (m.shot && waiting) wait(true, m.shot); if (m.say) say(m.say + '…'); if (m.note) tell = m.note; if (m.error) err = m.error; if (m.file) { if (!got[m.file]) say('Bringing it to you…'); (got[m.file] ??= []).push(m.data); if (m.end) full.add(m.file); } if (m.id) id = m.id; }
         }
         if (!id && !err) throw new Error('dropped');
       } catch (e) {
@@ -231,13 +277,13 @@ async function take(url, fresh = false) {
       mine.set(id, Object.fromEntries(Object.entries(got).map(([n, bits]) => [n, URL.createObjectURL(new Blob(bits.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0))), { type: type[n.split('.').pop()] }))])));
       sites = sites.filter(s => s.id !== id);
     }
-    if (id) { await refresh(); await go2(id); if (tell) say(tell); } else say(err || 'The connection dropped. Try again.', true);
-  } catch { say(/^(localhost|127\.)/.test(location.hostname) ? 'The server isn’t answering. Is it still running?' : 'The connection dropped before that site was finished. Try again. If it keeps happening, the site may be too heavy for the free server.', true); }
-  b.disabled = false; stage.classList.remove('busy');
+    wait(false); if (id) { if (gone.delete(id)) keepGone(); await refresh(); await go2(id); if (tell) say(tell); } else say(err || 'The connection dropped. Try again.', true);
+  } catch { wait(false); say(/^(localhost|127\.)/.test(location.hostname) ? 'The server isn’t answering. Is it still running?' : 'The connection dropped before that site was finished. Try again. If it keeps happening, the site may be too heavy for the free server.', true); }
+  wait(false); b.disabled = false; stage.classList.remove('busy');
 }
 const linked = (location.hash.match(/^#([^/\s]+\.[^\s]+)$/) || [])[1] || '';
 await refresh();
-await go2(sites.find(s => s.id === location.hash.slice(1))?.id || 'sample');
+await go2(EXAMPLES.find(e => e[0] === location.hash.slice(1))?.[0] || sites.find(s => s.id === location.hash.slice(1))?.id || 'sample');
 if (stale) say(OLD, true);
 /* A shared or reloaded link remembers which site it was about */
 else if (linked) { $('#url').value = linked; say('Press Take apart to open this site.'); }

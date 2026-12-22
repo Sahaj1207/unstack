@@ -53,7 +53,7 @@ async function teardown(req, res) {
       if (waiting) send({ say: `Waiting for ${waiting} other site${waiting > 1 ? 's' : ''}` });
       /* Capture to one side first, so a failed or worse capture never replaces a good one */
       const side = path.join(DATA, id + '-new'), t0 = Date.now(); console.log(`Capturing ${url.href}`);
-      const got = await queue(async () => { await rm(side, { recursive: true, force: true }); return capture(url.href, side, say => send({ say })); });
+      const got = await queue(async () => { await rm(side, { recursive: true, force: true }); return capture(url.href, side, (say, more) => send({ say, ...more })); });
       const was = old?.model?.objects || 0, now = got.model?.objects || 0;
       console.log(`Done in ${Math.round((Date.now() - t0) / 1000)} s: ${got.parts.length} parts, ${now} 3D objects`);
       if (was > 20 && now < was / 4) { console.log(`Kept the earlier capture, which had ${was} 3D objects.`); send({ note: `This time only ${now} 3D objects loaded, so the earlier capture with ${was} was kept.` }); }
@@ -82,7 +82,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/quit' && HOST === '127.0.0.1' && req.headers['x-teardown'] === 'quit' && !req.headers.origin) { res.end('bye'); console.log('A newer copy is starting, so this one is closing.'); setTimeout(() => process.exit(0), 200); return; }
     if (req.method !== 'GET') return res.writeHead(405).end();
     if (p === '/api/sites') return await gallery(res);
-    const shot = p.match(/^\/data\/([a-f0-9]{16}|sample)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg)$/);
+    const shot = p.match(/^\/data\/([a-f0-9]{16}|sample|unstack|probe)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg)$/);
     const file = shot ? path.join(DATA, shot[1], shot[2]) : VENDOR[p] ? path.join(root, 'node_modules', VENDOR[p]) : { '/': 'index.html', '/app.js': 'app.js', '/model.js': 'model.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg', '/preview.jpg': 'preview.jpg' }[p] && path.join(root, 'public', p === '/' ? 'index.html' : p.slice(1));
     if (!file || !(await stat(file).catch(() => null))) return res.writeHead(404).end('Not found');
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(await readFile(file));

@@ -71,7 +71,7 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
 
   /* ---------- Camera ---------- */
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true; controls.dampingFactor = .08; controls.autoRotateSpeed = 1.4;
+  controls.enableDamping = true; controls.dampingFactor = .08; controls.zoomToCursor = true; controls.autoRotateSpeed = 1.4;
   const aim = { target: null, pos: null }, dir = V(.55, .6, .85).normalize();
   /* Frame what's there at the current burst amount, ignoring a few far strays */
   function frameAll(now) {

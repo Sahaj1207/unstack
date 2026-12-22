@@ -105,7 +105,9 @@ async function once(url, dir, say, follow) {
       for (let e = box; e && e !== document.documentElement; e = e.parentElement) { e.style.setProperty('height', 'auto', 'important'); e.style.setProperty('max-height', 'none', 'important'); e.style.setProperty('overflow', 'visible', 'important'); if (getComputedStyle(e).position === 'fixed') e.style.setProperty('position', 'relative', 'important'); }
       document.documentElement.style.setProperty('height', 'auto', 'important'); document.documentElement.style.setProperty('overflow', 'visible', 'important');
     }).catch(() => {});
-    say('Scrolling to the end so everything loads');
+    /* A first look at the page, for the waiting screen */
+    const first = await page.screenshot({ type: 'jpeg', quality: 55, scale: 'css', timeout: 5000 }).catch(() => null);
+    say('Scrolling to the end so everything loads', first && { shot: first.toString('base64') });
     await page.evaluate(async max => { const wait = ms => new Promise(r => setTimeout(r, ms));
       /* The page can grow while it loads, so its length is read again at every step */
       for (let y = 0; y < Math.min(max, document.documentElement.scrollHeight); y += 450) { scrollTo(0, y); await wait(140); }

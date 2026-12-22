@@ -19,11 +19,14 @@
   <main id="stage">
     <div id="head">
       <h1>Unstack</h1>
+      <p id="line">Paste any link. See how the website is built.</p>
       <form id="go"><input id="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="Paste a website link" aria-label="Website link"><button>Take apart</button></form>
       <p id="note" role="status"></p>
     </div>
     <div id="scene" aria-hidden="true"></div>
     <div id="model" hidden></div>
+    <div id="wait" hidden aria-hidden="true"><img id="shot" alt="" hidden><b id="step"></b><div id="track"><i id="fill"></i></div><span>Long pages can take a minute or so.</span></div>
+    <a id="by" href="https://github.com/Sahaj1207" target="_blank" rel="noopener">Built by Sahaj</a>
     <div id="tip"></div>
     <div id="bar">
       <button id="boom">Burst apart</button>
@@ -34,6 +37,8 @@
   </main>
   <aside id="side" aria-label="Parts"></aside>
 </div>
+<script>/* Counts visits on the live site. The part after # is left out, so the sites people open are not recorded. */
+if(!/^(localhost|127\.)/.test(location.hostname)){window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};window.va("beforeSend",e=>({...e,url:e.url.split("#")[0]}));const s=document.createElement("script");s.defer=true;s.src="/_vercel/insights/script.js";document.head.append(s)}</script>
 <script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
 <script type="module" src="/app.js"></script>
 </body></html>

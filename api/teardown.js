@@ -30,7 +30,7 @@ function start(url) {
       if (!me.readers) await new Promise(r => setTimeout(r, 4000));
       if (!me.readers) throw new Friendly('The visitor left before their turn.');
       me.step = 'Starting'; me.dir = await mkdtemp(path.join(tmpdir(), 'td-'));
-      const run = capture(url.href, me.dir, say => { me.step = say; }); run.catch(() => { });
+      const run = capture(url.href, me.dir, (say, more) => { me.step = say; if (more?.shot) me.shot = more.shot; }); run.catch(() => { });
       const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Friendly('That site is too heavy for this free demo. It may still work if you run Unstack on your own computer.')), 170000); });
       const got = await Promise.race([run, limit]);
       console.log(`${url.hostname}: ${got.parts.length} parts, ${got.model?.objects || 0} 3D objects, ${Math.round((Date.now() - t0) / 1000)} s, ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
@@ -65,7 +65,7 @@ export default async function handler(req, res) {
     mine.readers++;
     await send({ job: mine.stamp });
     /* Say something every second or two: a silent connection gets cut by some networks and antivirus programs */
-    let last = '', n = 0; const tell = () => { const k = mine.step ? 0 : ahead(mine), now = mine.step || (k ? `Waiting for your turn. ${k} site${k > 1 ? 's' : ''} ahead of yours` : 'Starting'); if (now !== last) { last = now; n = 0; send({ say: last }); } else if (++n % 3 === 0) send({ beat: 1 }); };
+    let last = '', n = 0, shown = false; const tell = () => { const k = mine.step ? 0 : ahead(mine), now = mine.step || (k ? `Waiting for your turn. ${k} site${k > 1 ? 's' : ''} ahead of yours` : 'Starting'); if (mine.shot && !shown) { shown = true; send({ shot: mine.shot }); } if (now !== last) { last = now; n = 0; send({ say: last }); } else if (++n % 3 === 0) send({ beat: 1 }); };
     beat = setInterval(tell, 500);
     await mine.work;
     clearInterval(beat);
