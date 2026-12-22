@@ -9,7 +9,7 @@ import { allowed, ONLINE } from './guard.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url)), DATA = process.env.DATA_DIR || path.join(root, 'data');
 const PORT = process.env.PORT || 4321, HOST = process.env.HOST || (ONLINE ? '0.0.0.0' : '127.0.0.1'), DAY = 864e5, MAX_WAIT = ONLINE ? 4 : 8;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.bin': 'application/octet-stream' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' };
 const VENDOR = { '/vendor/three.module.js': 'three/build/three.module.js', '/vendor/three.core.js': 'three/build/three.core.js', '/vendor/OrbitControls.js': 'three/examples/jsm/controls/OrbitControls.js' };
 
 const VERSION = '5';

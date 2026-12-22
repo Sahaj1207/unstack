@@ -20,9 +20,12 @@ export function inspect({ maxH, maxParts }) {
   const seen = el => { const r = box(el), s = read(el); return r.w > 3 && r.h > 3 && r.y < maxH - 20 && r.x < W && r.x + r.w > 0 && r.y + r.h > 0 && s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > .05; };
   const words = el => (el.innerText || '').trim();
   const sig = e => e.localName + '.' + (e.classList[0] || '');
-  const alike = e => [...(e.parentElement?.children || [])].filter(x => x !== e && sig(x) === sig(e) && seen(x) && Math.abs(box(x).w - box(e).w) < 40);
+  const alike = e => (homeOf(e) ? kidsOf(homeOf(e)) : []).filter(x => x !== e && sig(x) === sig(e) && seen(x) && Math.abs(box(x).w - box(e).w) < 40);
   const skip = /^(script|style|noscript|template|link|meta|br|hr|iframe|source|track|path)$/;
-  const kidsOf = el => [...el.children].filter(k => !skip.test(k.localName) && k !== frame);
+  /* Some builders (Framer, for one) wrap things in boxes with "display: contents". Those have no size of their own, so look straight through them */
+  const hollow = e => read(e).display === 'contents';
+  const kidsOf = el => [...el.children].flatMap(k => skip.test(k.localName) || k === frame ? [] : hollow(k) ? kidsOf(k) : [k]);
+  const homeOf = e => { let p = e.parentElement; while (p && p !== document.body && hollow(p)) p = p.parentElement; return p; };
 
   /* ---- Full-width sections ---- */
   function sections() {
@@ -84,7 +87,11 @@ export function inspect({ maxH, maxParts }) {
   const twin = (r, name, depth, el) => parts.some((q, i) => q.depth === depth && q.name === name && els[i] !== el && Math.min(q.x + q.w, r.x + r.w) - Math.max(q.x, r.x) > .85 * Math.max(q.w, r.w) && Math.min(q.y + q.h, r.y + r.h) - Math.max(q.y, r.y) > .85 * Math.max(q.h, r.h));
   const walk = (el, parent, depth) => {
     for (const k of kidsOf(el)) {
-      if (!seen(k)) continue;
+      if (!seen(k)) {
+        /* A wrapper with no height can still hold visible things that are placed outside it */
+        const b = box(k), s = read(k); if ((b.w <= 3 || b.h <= 3) && k.children.length && k.localName !== 'svg' && s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > .05) walk(k, parent, depth);
+        continue;
+      }
       const hit = namePart(k), p = parts[parent], full = box(k), r = shown(k);
       if (r.w < 8 || r.h < 8) continue;
       if (hit && (r.w < full.w * .3 || r.h < full.h * .3)) continue; // scrolled out of sight

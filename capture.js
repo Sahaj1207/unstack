@@ -81,8 +81,10 @@ async function once(url, dir, say, follow) {
     let landed = null; page.on('response', q => { if (q.request().isNavigationRequest() && q.request().frame() === page.mainFrame() && !(q.status() >= 300 && q.status() < 400)) landed = q; });
     say('Opening the site');
     let res;
-    try { res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
-    catch (e) { throw new Friendly(/Timeout/.test(e.message) ? 'That site took too long to answer.' : 'I couldn’t open that address. Check the link and try again.'); }
+    const visit = u => page.goto(u, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    /* A few older sites answer only on http */
+    try { res = await visit(url).catch(e => { if (/^https:/.test(url) && /ERR_(CONNECTION_REFUSED|SSL|CONNECTION_RESET)/.test(e.message)) return visit(url.replace(/^https:/, 'http:')); throw e; }); }
+    catch (e) { if (/Download is starting/i.test(e.message)) throw new Friendly('That link is a file, not a web page.'); throw new Friendly(/Timeout/.test(e.message) ? 'That site took too long to answer.' : 'I couldn’t open that address. Check the link and try again.'); }
     await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
     stop();
     /* Some sites open one page and then jump to another (a language or mobile version). Follow until it stops moving. */
@@ -108,6 +110,10 @@ async function once(url, dir, say, follow) {
       /* The page can grow while it loads, so its length is read again at every step */
       for (let y = 0; y < Math.min(max, document.documentElement.scrollHeight); y += 450) { scrollTo(0, y); await wait(140); }
       const t0 = Date.now(); while (Date.now() - t0 < 5000 && [...document.images].some(i => !i.complete && i.getBoundingClientRect().top + scrollY < max)) await wait(200);
+      /* Scripts that swap in the real pictures may have started late, so pass over the page once more, quickly */
+      document.querySelectorAll('img[loading=lazy]').forEach(i => { i.loading = 'eager'; });
+      for (let y = 0; y < Math.min(max, document.documentElement.scrollHeight); y += 700) { scrollTo(0, y); await wait(60); }
+      const t1 = Date.now(); while (Date.now() - t1 < 3000 && [...document.images].some(i => !i.complete && i.getBoundingClientRect().top + scrollY < max)) await wait(200);
       scrollTo(0, 0); await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]); await new Promise(r => setTimeout(r, 700)); }, MAX_H);
     await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;scroll-behavior:auto!important;caret-color:transparent!important}' }).catch(() => {});
     /* Pop-ups, cookie bars and chat bubbles float over the page. Hide them; nothing is clicked or accepted. */
@@ -179,20 +185,20 @@ async function once(url, dir, say, follow) {
     }).catch(() => {});
     await page.waitForTimeout(300);
     stop();
-    say('Photographing each layer');
     /* Very tall pages are photographed at normal size: at 1.5x they pass the browser's picture limit */
     const sharp = data.height <= 6000;
     /* In tiles, because one giant picture of a long page needs a lot of memory */
     const tiles = Math.ceil(data.height / TILE);
+    data.over = data.parts.some(p => p.over); data.under = data.parts.some(p => p.under);
+    let shot = 0; const shots = 3 + !!data.over + !!data.under;
     const shoot = async (name, hide) => {
+      say(`Photographing layer ${++shot} of ${shots}`);
       const tag = await page.addStyleTag({ content: hide.map(s => `${s},${s} *{visibility:hidden!important}`).join('') || '/**/' });
       for (let i = 0; i < tiles; i++) await page.screenshot({ path: path.join(dir, `${name}-${i}.jpg`), type: 'jpeg', quality: 86, fullPage: true, clip: { x: 0, y: i * TILE, width: WIDTH, height: Math.min(TILE, data.height - i * TILE) }, animations: 'disabled', scale: sharp ? 'device' : 'css', timeout: 60000 });
       await tag.evaluate(t => t.remove());
     };
     await shoot('0', ['[data-td="1"]', '[data-td="2"]', '[data-td-over]']);
-    data.over = data.parts.some(p => p.over);
     if (data.over) await shoot('over', ['[data-td="1"]', '[data-td="2"]']);
-    data.under = data.parts.some(p => p.under);
     if (data.under) await shoot('under', ['[data-td="1"]:not([data-td-under])', '[data-td="2"]', '[data-td-over]']);
     await shoot('1', ['[data-td="2"]']);
     await shoot('2', []);

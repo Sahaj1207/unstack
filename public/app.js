@@ -17,9 +17,12 @@ function paint(c, l, p, s) {
 }
 const photo = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 function edgeColour(c) { try { const d = c.getContext('2d').getImageData(c.width >> 1, c.height - 2, 1, 1).data; return `rgb(${[0, 1, 2].map(k => Math.round(d[k] * .78)).join(',')})`; } catch { return '#888'; } }
+let turn = 0; // clicking quickly from site to site: only the last one asked for is shown
 async function open(id, burst = true) {
+  const my = ++turn;
   const data = await (await fetch(urlOf(id, 'site.json'))).json(), v = mine.has(id) ? '' : '?' + data.made;
   const [l0, l1, l2, over, under] = await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data)));
+  if (my !== turn) return false;
   scene.replaceChildren(); site = data; siteId = id; sel = hot = null;
   if (!sites.some(s => s.id === id)) sites.push({ id, title: new URL(data.url).hostname.replace(/^www\./, ''), parts: data.parts.length });
   parts = data.parts.map((d, i) => ({ ...d, y0: d.y, i, kids: [], cx: d.x + d.w / 2 - data.width / 2, cy: d.y + d.h / 2 - data.height / 2 }));
@@ -37,7 +40,8 @@ async function open(id, burst = true) {
   });
   veil = div('', scene); veil.id = 'veil';
   want.tilt = want.spin = cam.tilt = cam.spin = 0; want.zoom = 1; plan(); setE(0); targets(); for (const p of parts) { p.x = p.tx; p.y = p.ty; } Object.assign(cam, fit()); list();
-  if (burst) setTimeout(() => { if (siteId === id && E === 0 && !mode) setE(1, true); }, calm ? 0 : 800);
+  if (burst) setTimeout(() => { if (my === turn && E === 0 && !mode) setE(1, true); }, calm ? 0 : 800);
+  return true;
 }
 
 /* ---------- Motion ---------- */
@@ -59,7 +63,7 @@ function targets(){if(!parts.length)return;const tops=parts.filter(p=>!p.depth&&
     else{p.tx=p.cx;p.ty=p.cy+(tops.indexOf(p)-(tops.length-1)/2)*95*e}}}
 function fit(){const a=want.tilt*rad,b=want.spin*rad;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
   for(const p of parts)for(const sx of[-.5,.5])for(const sy of[-.5,.5]){const X=p.tx+sx*p.w-(!p.depth&&sx<0?330*p.e:0),Y=p.ty+sy*p.h,x=X*Math.cos(b)-Y*Math.sin(b),yy=X*Math.sin(b)+Y*Math.cos(b),y=yy*Math.cos(a)-p.tz*Math.sin(a);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-  const W=stage.clientWidth,H=stage.clientHeight,top=$('#head').offsetHeight+30,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),(H-top-bot)/(y1-y0))*.93*want.zoom;
+  const W=stage.clientWidth,H=stage.clientHeight,top=$('#head').offsetHeight+30,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),Math.max(60,H-top-bot)/(y1-y0))*.93*want.zoom;
   return{s,ox:-(x0+x1)/2*s,oy:-(y0+y1)/2*s+(top-bot)/2}}
 function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.033);last=t;
   if(spinning)want.spin+=dt*16;
@@ -67,7 +71,7 @@ function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last
   for(const[k,v]of[['tilt',want.tilt],['spin',want.spin],['s',g.s],['ox',g.ox],['oy',g.oy]]){const d=v-cam[k];cam[k]+=d*m;if(Math.abs(d)>(k==='s'?.0004:.05))busy=true}
   scene.style.transform=`translate3d(${cam.ox}px,${cam.oy}px,0) scale3d(${cam.s},${cam.s},${cam.s}) rotateX(${cam.tilt}deg) rotateZ(${cam.spin}deg)`;
   const W=stage.clientWidth,H=stage.clientHeight,at=z=>unview(-cam.ox/cam.s,(-cam.oy)/cam.s,z/cam.s);
-  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},big=q=>Math.min(W*.8/q.w,(H-230)/q.h,1.5)*.8;
+  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},big=q=>Math.min(W*.8/q.w,Math.max(90,H-230)/q.h,1.5)*.8;
   for(const p of parts){const on=!!sel&&inside(p);if(on)p.lead=sel;const q=p.lead||p,K=big(q);let x=p.tx,y=p.ty,z=p.tz;if(on)[x,y,z]=unview((-cam.ox+(p.cx-q.cx)*K)/cam.s,(-cam.oy+(p.cy-q.cy)*K)/cam.s,(900+(p.depth-q.depth)*22)/cam.s);
     if(calm){p.x=x;p.y=y;p.z=z;p.f=+on}else{const n=Math.ceil(dt/.009),h=dt/n,k=on?90:p.stiff,c=on?17:14;for(let i=0;i<n;i++)for(const[a,v,q]of[['x','vx',x],['y','vy',y],['z','vz',z],['f','vf',+on]]){p[v]+=((q-p[a])*k-p[v]*(a==='f'?20:c))*h;p[a]+=p[v]*h}
       if(Math.abs(x-p.x)+Math.abs(y-p.y)+Math.abs(z-p.z)>.3||Math.abs(p.vx)+Math.abs(p.vy)+Math.abs(p.vz)>2||Math.abs(p.f-on)>.002)busy=true}
@@ -115,7 +119,7 @@ function glow(p){if(hot===p)return;hot?.node.classList.remove('hi');hot=p;p?.nod
 function pick(p){sel=p;glow(null);tip.style.display='none';p?detail(p):list();go()}
 
 /* ---------- The 3D burst ---------- */
-let model = null;
+let model = null, visit3d = 0;
 const host = $('#model');
 function burst3d() {
   if (!site.model) return [];
@@ -124,15 +128,16 @@ function burst3d() {
 }
 const pieceName = p => p.name || `${p.shape && p.shape !== 'Buffer' ? p.shape : 'Object'} ${p.i + 1}`;
 async function enterModel() {
-  if (mode) return; mode = 'model'; if (sel) pick(null);
+  if (mode) return; mode = 'model'; const my = ++visit3d; if (sel) pick(null);
   scene.style.display = 'none'; host.hidden = false; stage.classList.add('busy'); say('Loading the 3D scene…');
   try {
-    model = await import('/model.js').then(m => m.openModel(host, n => urlOf(siteId, n), i => i >= 0 ? pieceDetail(i) : pieceList(), hover3d, (a, b) => say(`Loading the 3D scene… ${(a / 1e6).toFixed(1)}${b ? ' of ' + (b / 1e6).toFixed(1) : ''} MB`)));
-    say(''); seek = ''; pieceList(); burstSoon();
-  } catch (e) { console.error(e); say('The 3D scene could not be shown in this browser.', true); leaveModel(); }
+    const opened = await import('/model.js').then(m => m.openModel(host, n => urlOf(siteId, n), i => i >= 0 ? pieceDetail(i) : pieceList(), hover3d, (a, b) => my === visit3d && say(`Loading the 3D scene… ${(a / 1e6).toFixed(1)}${b ? ' of ' + (b / 1e6).toFixed(1) : ''} MB`)));
+    if (my !== visit3d) return opened.close(); // went back, or opened another site, while this was loading
+    model = opened; say(''); seek = ''; pieceList(); burstSoon();
+  } catch (e) { console.error(e); if (my !== visit3d) return; say('The 3D scene could not be shown in this browser.', true); leaveModel(); }
   stage.classList.remove('busy'); label();
 }
-function leaveModel() { model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
+function leaveModel() { visit3d++; stage.classList.remove('busy'); if (/^Loading the 3D/.test(note.textContent)) say(''); model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
 function hover3d(i, e) {
   if (i < 0 || !model) { tip.style.display = 'none'; stage.style.cursor = ''; return; }
   const p = model.pieces[i], r = stage.getBoundingClientRect(); stage.style.cursor = 'pointer';
@@ -194,8 +199,8 @@ let stale = false;
 const OLD = 'An older copy of the server is still running. Close every black window, then double-click start.bat once.';
 /* A site that is one big 3D scene: its flat picture says little, so go straight to the objects */
 const all3d = () => site.model?.objects > 3 && parts.filter(p => !p.depth).length === 1 && parts[0].name === '3D scene';
-async function go2(id) { if (mode) leaveModel(); try { await open(id); say(''); history.replaceState(null, '', '#' + id); if (all3d()) await enterModel(); } catch { say('That site could not be shown. Paste its link again.', true); } }
-$('#go').onsubmit = e => { e.preventDefault(); const url = $('#url').value.trim(); url ? take(url) : $('#url').focus(); };
+async function go2(id) { if (mode) leaveModel(); try { if (!await open(id)) return; say(''); history.replaceState(null, '', '#' + (mine.has(id) ? site.url.replace(/^https:\/\//, '').replace(/\/$/, '') : id)); if (all3d()) await enterModel(); } catch { say('That site could not be shown. Paste its link again.', true); } }
+$('#go').onsubmit = e => { e.preventDefault(); if (matchMedia('(pointer:coarse)').matches) $('#url').blur(); /* put the phone's keyboard away */ const url = $('#url').value.trim(); url ? take(url) : $('#url').focus(); };
 async function take(url, fresh = false) {
   const b = $('#go button'); if (b.disabled) return; b.disabled = true; await refresh().catch(() => { }); if (stale) { b.disabled = false; return say(OLD, true); } if (mode) leaveModel();
   b.disabled = true; stage.classList.add('busy'); if (sel) pick(null); setE(0, true); say('Starting');
@@ -230,7 +235,10 @@ async function take(url, fresh = false) {
   } catch { say(/^(localhost|127\.)/.test(location.hostname) ? 'The server isn’t answering. Is it still running?' : 'The connection dropped before that site was finished. Try again. If it keeps happening, the site may be too heavy for the free server.', true); }
   b.disabled = false; stage.classList.remove('busy');
 }
+const linked = (location.hash.match(/^#([^/\s]+\.[^\s]+)$/) || [])[1] || '';
 await refresh();
 await go2(sites.find(s => s.id === location.hash.slice(1))?.id || 'sample');
 if (stale) say(OLD, true);
+/* A shared or reloaded link remembers which site it was about */
+else if (linked) { $('#url').value = linked; say('Press Take apart to open this site.'); }
 window.teardown = { get parts() { return parts; }, pick, cam, enterModel, leaveModel, get model() { return model; } };
