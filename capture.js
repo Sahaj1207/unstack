@@ -181,7 +181,7 @@ async function once(url, dir, say, follow) {
     await page.evaluate(() => {
       for (const c of document.querySelectorAll('canvas')) {
         const r = c.getBoundingClientRect(); if (r.width < 40 || r.height < 40) continue;
-        let src; try { src = c.toDataURL('image/jpeg', .9); } catch { continue; }
+        let src; try { src = c.toDataURL('image/webp', .92); } catch { continue; }
         /* The picture takes the canvas's exact place: same box, same position rules, same layer */
         const img = document.createElement('img'), cs = getComputedStyle(c); img.src = src;
         for (const p of ['position', 'top', 'left', 'right', 'bottom', 'margin', 'z-index', 'transform', 'transform-origin', 'float', 'grid-area', 'flex', 'align-self', 'justify-self', 'border-radius', 'vertical-align']) img.style.setProperty(p, cs.getPropertyValue(p));
