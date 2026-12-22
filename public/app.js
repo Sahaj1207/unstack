@@ -106,7 +106,7 @@ function zoomAt(k,cx,cy,p){const r=stage.getBoundingClientRect(),x=cx-r.left-r.w
 function pan(dx,dy){if(sel){if(close.z>1){close.x+=dx/NEAR;close.y+=dy/NEAR}}else{const w=stage.clientWidth*want.zoom,h=stage.clientHeight*want.zoom;want.px=clamp(want.px+dx,-w,w);want.py=clamp(want.py+dy,-h,h)}go()}
 function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.1);last=t;
   if(spinning)want.spin+=dt*16;
-  stage.classList.toggle('near',!!mode||!!sel||want.zoom>1.15);
+  scene.classList.toggle('apart',E>.12);stage.classList.toggle('near',!!mode||!!sel||want.zoom>1.15);
   targets();const g=fit(),m=calm?1:1-Math.exp(-dt*7);let busy=spinning;
   for(const[k,v]of[['tilt',want.tilt],['spin',want.spin],['s',g.s],['ox',g.ox],['oy',g.oy]]){const d=v-cam[k];cam[k]+=d*m;if(Math.abs(d)>(k==='s'?.0004:.05))busy=true}
   scene.style.transform=`translate3d(${cam.ox}px,${cam.oy}px,0) scale3d(${cam.s},${cam.s},${cam.s}) rotateX(${cam.tilt}deg) rotateZ(${cam.spin}deg)`;
