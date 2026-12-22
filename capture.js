@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { inspect } from './inpage.js';
 import { hook, census, extract } from './scene3d.js';
 import { watch, builtWith, motionOf, styleOf } from './deep.js';
@@ -54,7 +55,7 @@ export async function capture(url, dir, say = () => {}) {
 }
 
 async function once(url, dir, say, follow, run = {}) {
-  const b = await launch();
+  const b = await launch(); await polite();
   const ctx = await b.newContext({ viewport: { width: WIDTH, height: 860 }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false }).catch(async e => { await shut(b); throw e; });
   try {
     /* Every request the page makes is checked too, not only the first address */
@@ -264,6 +265,15 @@ async function once(url, dir, say, follow, run = {}) {
     return data;
   } finally { if (!ONLINE) await ctx.close().catch(() => {}); if (ONLINE) await shut(b); }
 }
+/* Drawing 3D without a graphics card can take the whole processor, and then the visitor's connection starves and drops.
+   So online the browser gets the lowest priority. Every thread is set, and whatever it starts later inherits it. */
+const polite = async () => {
+  if (!ONLINE) return;
+  for (const pid of (await readdir('/proc').catch(() => [])).filter(p => /^\d+$/.test(p))) {
+    const name = await readFile(`/proc/${pid}/comm`, 'utf8').catch(() => ''); if (!/chrom|headless/i.test(name)) continue;
+    for (const thread of await readdir(`/proc/${pid}/task`).catch(() => [])) try { os.setPriority(+thread, 19); } catch { }
+  }
+};
 /* Browsers this program started that are running right now (Linux only) */
 const running = async () => {
   const found = [];
