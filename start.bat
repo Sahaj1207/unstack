@@ -1,9 +1,9 @@
 @echo off
-title Website teardown
+title Unstack
 cd /d "%~dp0"
 if not exist "%~dp0package.json" (
   echo This was opened from inside the zip. Close this window,
-  echo open the extracted website-teardown folder, and double-click start.bat there.
+  echo open the extracted unstack folder, and double-click start.bat there.
   pause
   exit /b 1
 )

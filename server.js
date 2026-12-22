@@ -92,8 +92,8 @@ let asked = false;
 server.on('error', async e => {
   if (e.code !== 'EADDRINUSE') throw e;
   if (!asked) { asked = true; const ok = await fetch(`http://127.0.0.1:${PORT}/api/quit`, { method: 'POST', headers: { 'X-Teardown': 'quit' } }).then(r => r.ok, () => false); if (ok) { console.log('Closed the older copy.'); return setTimeout(() => server.listen(PORT, HOST), 1200); } }
-  console.log(`\nAn older Website teardown is still running, so this one can't start.\nClose the other black windows (or end "Node.js JavaScript Runtime" in Task Manager), then start it again.\n`); process.exit(1);
+  console.log(`\nAn older Unstack is still running, so this one can't start.\nClose the other black windows (or end "Node.js JavaScript Runtime" in Task Manager), then start it again.\n`); process.exit(1);
 });
-server.on('listening', () => console.log(`Website teardown ${VERSION} is running. Open http://localhost:${PORT}`));
+server.on('listening', () => console.log(`Unstack ${VERSION} is running. Open http://localhost:${PORT}`));
 server.listen(PORT, HOST);
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await closeBrowser(); process.exit(0); });
