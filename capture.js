@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inspect } from './inpage.js';
 import { hook, census, extract } from './scene3d.js';
+import { watch, builtWith, motionOf, styleOf } from './deep.js';
 import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 
 const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5;
@@ -48,7 +49,7 @@ async function once(url, dir, say, follow) {
     });
     /* Live connections go through the same address check as everything else */
     await ctx.routeWebSocket('**/*', async ws => { if (await allowed(ws.url().replace(/^ws/, 'http'))) ws.connectToServer(); else ws.close(); });
-    await ctx.addInitScript(hook);
+    await ctx.addInitScript(hook); await ctx.addInitScript(watch);
     await ctx.addInitScript(() => {
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (type, o) { this.__td = type; return get.call(this, type, /webgl/.test(type) ? { ...o, preserveDrawingBuffer: true } : o); };
@@ -75,6 +76,8 @@ async function once(url, dir, say, follow) {
     page.on('websocket', w => { w.on('close', () => note('Live connection closed: ' + w.url().slice(0, 100))); });
     const report = () => { if (trouble.length) console.log(`\nWhat ${new URL(url).hostname} reported while loading:\n  - ` + trouble.join('\n  - ') + '\n'); };
     /* Download activity, so we can tell a loading screen from a finished scene */
+    /* Stylesheets, kept as text: the page itself isn't allowed to read ones from other addresses */
+    const sheets = {}; let sheetSize = 0; page.on('response', async q => { if (q.request().resourceType() !== 'stylesheet' || sheetSize > 3e6) return; const t = await q.text().catch(() => ''); if (t && sheetSize + t.length < 4e6) { sheets[q.url()] = t; sheetSize += t.length; } });
     const net = { open: new Map(), last: Date.now() };
     page.on('request', q => { net.open.set(q, Date.now()); net.last = Date.now(); });
     for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, q => { net.open.delete(q); net.last = Date.now(); });
@@ -117,7 +120,7 @@ async function once(url, dir, say, follow) {
       for (let y = 0; y < Math.min(max, document.documentElement.scrollHeight); y += 700) { scrollTo(0, y); await wait(60); }
       const t1 = Date.now(); while (Date.now() - t1 < 3000 && [...document.images].some(i => !i.complete && i.getBoundingClientRect().top + scrollY < max)) await wait(200);
       scrollTo(0, 0); await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]); await new Promise(r => setTimeout(r, 700)); }, MAX_H);
-    await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;scroll-behavior:auto!important;caret-color:transparent!important}' }).catch(() => {});
+    await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;scroll-behavior:auto!important;caret-color:transparent!important}' }).then(t => t.evaluate(e => { e.id = 'td-calm'; })).catch(() => {});
     /* Pop-ups, cookie bars and chat bubbles float over the page. Hide them; nothing is clicked or accepted. */
     await page.evaluate(() => { for (const e of document.body.querySelectorAll('*')) { const s = getComputedStyle(e); if (s.position !== 'fixed' && s.position !== 'sticky') continue; const r = e.getBoundingClientRect(), id = (e.id + ' ' + (e.className?.baseVal ?? e.className)).toLowerCase(); const top = r.top < 60 && r.height < 200 && r.width > innerWidth * .5; if (e.querySelector('canvas') || e.localName === 'canvas') continue;
       /* A menu fixed down one side is part of the page: keep it, but pin it to the top */
@@ -219,6 +222,15 @@ async function once(url, dir, say, follow) {
     await shoot('1', ['[data-td="2"]']);
     await shoot('2', []);
     stop();
+    /* The photos are done, so now the page can be read more deeply. If any of this fails, the capture is still good. */
+    say('Reading how it moves and what it is built with');
+    const soon = (job, ms) => Promise.race([job.catch(e => { console.log('Reading deeper:', e.message.split('\n')[0]); return null; }), new Promise(r => setTimeout(r, ms, null))]);
+    await soon(page.emulateMedia({ reducedMotion: 'no-preference' }), 3000);
+    await soon(page.evaluate(() => { document.getElementById('td-calm')?.remove(); }), 3000);
+    const moves = await soon(page.evaluate(motionOf, sheets), 14000);
+    for (const [i, m] of Object.entries(moves || {})) if (data.parts[i]) data.parts[i].motion = m;
+    data.built = await soon(page.evaluate(builtWith, landed ? await landed.allHeaders().catch(() => ({})) : {}), 6000);
+    data.style = await soon(page.evaluate(styleOf, data.height), 8000);
     Object.assign(data, { url, tile: TILE, tiles, scale: sharp ? SCALE : 1, cut: data.full > MAX_H + 40, made: Date.now() });
     await writeFile(path.join(dir, 'site.json'), JSON.stringify(data));
     return data;

@@ -123,7 +123,7 @@ export function inspect({ maxH, maxParts }) {
     const ys = parts.filter(p => p.depth && !(parts[p.parent].name === 'Sidebar')).map(p => p.y).sort((a, b) => a - b), cut = ys[Math.max(1, maxParts - (parts.length - ys.length))];
     if (cut > 500) { maxH = Math.min(maxH, cut); keepOnly(p => p.y < cut - 8); parts.forEach(p => { p.h = Math.min(p.h, cut - p.y); }); }
   }
-  els.forEach((el, i) => el.setAttribute('data-td', parts[i].depth));
+  els.forEach((el, i) => { el.setAttribute('data-td', parts[i].depth); el.setAttribute('data-td-i', i); });
   twins.forEach(([el, d]) => el.setAttribute('data-td', d));
   /* A header that sits on top of the hero has to be photographed on its own */
   parts.forEach((p, i) => { if (!p.depth && parts.some((q, j) => !q.depth && j !== i && p.w * p.h < q.w * q.h && p.x < q.x + q.w - 4 && q.x < p.x + p.w - 4 && p.y < q.y + q.h - 6 && q.y < p.y + p.h - 6)) { p.over = true; els[i].setAttribute('data-td-over', ''); } });

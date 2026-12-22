@@ -207,30 +207,126 @@ function list() {
   /* sections come first in the data; show each one with its own parts under it */
   const order = []; const put = p => { order.push(p); p.kids.forEach(put); }; parts.filter(p => !p.parent).sort((a, b) => a.y0 - b.y0).forEach(put);
   tree.replaceChildren(...order.map(p => tree.children[p.i]).map(n => n));
-  side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: site.cut ? 'This page is extremely long, so only the first part of it is shown.' : 'Pick one here or on the stage.' }), ...burst3d(), ...again(), ...shelf(), help(), tree); side.scrollTop = 0;
+  const names = (site.built || []).filter(b => !/Hosting|Fonts|Server/.test(b.kind)).slice(0, 3).map(b => b.name).join(', ');
+  const why = site.cut ? 'This page is extremely long, so only the first part of it is shown.' : names ? `Built with ${names}.` : 'Pick one here or on the stage.';
+  const body = { Parts: () => [...burst3d(), ...again(), ...shelf(), help(), tree], Style: () => styleTab(), 'Built with': () => builtTab() }[view]();
+  side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: why }), views(), ...body); side.scrollTop = 0;
 }
+/* ---------- Style and Built with ---------- */
+let view = 'Parts';
+function views() { return el('div', { className: 'views' }, ...['Parts', 'Style', 'Built with'].map(v => { const b = el('button', { textContent: v }); b.setAttribute('aria-pressed', v === view); b.onclick = () => { view = v; list(); }; return b; })); }
+const older = what => [el('p', { className: 'miss', textContent: `This site was captured before Unstack could read ${what}.` }), ...again()];
+function swatch(h, label) { const i = el('i'), s = el('span', { textContent: label || h }), b = el('button', {}, i, s); i.style.background = h; b.setAttribute('aria-label', 'Copy ' + h); b.onclick = () => copy(s, h); return b; }
+function styleTab() {
+  const st = site.style; if (!st) return older('its style');
+  const slug = f => f.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), quote = f => /^[\w-]+$/.test(f) ? f : `"${f}"`;
+  const css = `:root {\n  /* Colours */\n${st.colours.map((c, i) => `  --${c.use}-${st.colours.slice(0, i + 1).filter(x => x.use === c.use).length}: ${c.h};`).join('\n')}\n\n  /* Type */\n${st.fonts.map((f, i) => `  --font-${i + 1}: ${quote(f.name)}, sans-serif;`).join('\n')}\n${[...new Set(st.fonts.flatMap(f => f.sizes.map(z => z.size)))].sort((a, b) => b - a).map(n => `  --size-${n}: ${n}px;`).join('\n')}\n\n  /* Spacing and corners */\n${st.spacing.map(n => `  --space-${n}: ${n}px;`).join('\n')}\n${st.corners.map((c, i) => `  --corner-${i + 1}: ${c === 'Fully round' ? '999px' : c};`).join('\n')}${st.shadows.length ? '\n\n  /* Shadows */\n' + st.shadows.map((x, i) => `  --shadow-${i + 1}: ${x};`).join('\n') : ''}\n}`;
+  const go = el('button', { className: 'go', textContent: 'Copy as CSS variables' }); go.onclick = () => copy(go, css);
+  const big = Math.max(...st.fonts.flatMap(f => f.sizes.map(z => z.size)), 1);
+  const out = [el('div', { className: 'row' }, go), el('h3', { textContent: 'Colours' }), el('div', { className: 'palette' }, ...st.colours.map(c => { const b = swatch(c.h); b.title = `Used for ${c.use}`; return b; })), el('h3', { textContent: 'Type' })];
+  for (const f of st.fonts) out.push(el('p', { className: 'font', textContent: f.name }), el('ul', { className: 'sizes' }, ...f.sizes.map(z => { const t = el('b', { textContent: z.tag.match(/^h[1-6]$/) ? 'Heading' : z.tag === 'button' || z.tag === 'a' ? 'Link or button' : 'Text' }); t.style.fontSize = Math.max(12, Math.round(z.size * Math.min(1, 34 / big))) + 'px'; t.style.fontWeight = z.weight; return el('li', {}, t, el('span', { textContent: `${z.size}px, ${z.weight}` })); })));
+  if (st.spacing.length) out.push(el('h3', { textContent: 'Spacing' }), el('div', { className: 'gaps' }, ...st.spacing.map(n => { const bar = el('i'); bar.style.width = Math.min(n, 120) * .8 + 'px'; return el('div', {}, bar, el('span', { textContent: n + 'px' })); })));
+  if (st.corners.length) out.push(el('h3', { textContent: 'Corners' }), el('div', { className: 'corners' }, ...st.corners.map(c => { const i = el('i'); i.style.borderTopLeftRadius = c === 'Fully round' ? '99px' : c; return el('div', {}, i, el('span', { textContent: c })); })));
+  return out;
+}
+function builtTab() {
+  if (!site.built) return older('what it was built with');
+  if (!site.built.length) return [el('p', { className: 'miss', textContent: 'It left no clear marks. It may be hand-written HTML and CSS, or its tools may be hidden inside its own code.' })];
+  const kinds = [...new Set(site.built.map(b => b.kind))];
+  return [...kinds.flatMap(k => [el('h3', { textContent: k }), el('ul', { className: 'built' }, ...site.built.filter(b => b.kind === k).map(b => el('li', {}, el('b', { textContent: b.name + (b.version ? ' ' + b.version : '') }), el('span', { textContent: b.why }))))]), el('p', { className: 'miss', textContent: 'Only tools that leave a clear mark are listed. A site can hide others inside its own code.' })];
+}
+
+/* ---------- Motion: plays a part's own animation on the stage ---------- */
+let playing = [];
+function play(p, m) {
+  playing.forEach(a => a.cancel()); playing = [];
+  const ok = /^(transform|opacity|filter|box-shadow)$/, clean = f => Object.fromEntries(Object.entries(f).filter(([k]) => ok.test(k)).map(([k, v]) => [k.replace(/-(\w)/g, (_, c) => c.toUpperCase()), v]));
+  let frames = m.frames.map(f => ({ offset: f.offset, ...clean(f) })); if (m.on === 'hover') { const f = clean(m.frames[0]); frames = [{ offset: 0 }, { offset: .3, ...f }, { offset: .7, ...f }, { offset: 1 }]; }
+  const all = []; (function add(q) { all.push(q); q.kids.forEach(add); })(p);
+  const time = Math.min(Math.max(m.ms, 120), 6000), opts = m.on === 'hover' ? { duration: time * 2 + 900, easing: 'ease' } : { duration: time, easing: m.ease, iterations: m.loop ? Math.max(1, Math.min(4, Math.ceil(3000 / time))) : 1, direction: m.back ? 'alternate' : 'normal', delay: 150, fill: 'backwards' };
+  for (const q of all) {
+    const f = q.node.querySelector('.face'); f.style.transformOrigin = `${p.cx - (q.cx - q.w / 2)}px ${p.cy - (q.cy - q.h / 2)}px`;
+    const own = q === p ? frames : frames.map(({ boxShadow, ...r }) => r); try { playing.push(f.animate(own, opts)); } catch { try { playing.push(f.animate(own, { ...opts, easing: 'ease' })); } catch { } }
+  }
+}
+const WHEN = { load: 'When it appears', hover: 'When you point at it', script: 'Moved by a script' };
+function motion(p) {
+  if (!p.motion?.length) return [];
+  return [el('h3', { textContent: 'Motion' }), el('ul', { className: 'moves' }, ...p.motion.map(m => {
+    const li = el('li', {}, el('div', {}, el('b', { textContent: m.text }), el('span', { textContent: WHEN[m.on] + (m.inside ? ', on something inside' : '') })));
+    if (m.frames.some(f => f.transform || f.opacity !== undefined || f.filter || f['box-shadow'])) { const b = el('button', { textContent: 'Play' }); b.setAttribute('aria-label', 'Play: ' + m.text); b.onclick = () => play(p, m); li.append(b); }
+    return li;
+  }))];
+}
+
+/* What the prompt asks for. The words change; the part's HTML and CSS stay the same. */
+const MAKE = { React: 'React component', 'React and Tailwind': 'React component styled with Tailwind CSS', Vue: 'Vue 3 component', Svelte: 'Svelte component', Angular: 'Angular component', 'HTML and CSS': 'piece of plain HTML and CSS', 'HTML and Tailwind': 'piece of HTML styled with Tailwind CSS', Flutter: 'Flutter widget', 'React Native': 'React Native component', SwiftUI: 'SwiftUI view' };
+let make = 'React'; try { const m = localStorage.getItem('unstack-make'); if (MAKE[m]) make = m; } catch { }
+function promptFor(p) {
+  const c = p.code, phone = /Flutter|Native|SwiftUI/.test(make), plain = /^HTML/.test(make);
+  return [`Turn this ${p.name.toLowerCase()} into a clean, reusable ${MAKE[make]}.`, plain ? '- Keep the text, links and images easy to swap.' : `- Let me pass in the text, links and images${phone ? '' : ' as props'}.`, phone ? '- Make it fit small and large phones, and work with screen readers.' : '- Make it responsive down to 360px and keyboard accessible.', '- Use my own brand colours and wording: ask me for them first.', '- Keep the layout, spacing and hierarchy.', ...(p.motion?.length ? ['- Keep the motion described below, and turn it off for people who prefer less motion.', '', 'Motion:', ...p.motion.map(m => `- ${WHEN[m.on]}${m.inside ? ' (on something inside)' : ''}: ${m.text.toLowerCase()}${m.ease && m.ease !== 'ease' ? `, ${m.ease}` : ''}`)] : []), '', 'HTML:', c.HTML, '', 'CSS:', cssOf(p)].join('\n');
+}
+/* The part's CSS with its motion added */
+function cssOf(p) { const name = (p.code.CSS.match(/\n\.([\w-]+) \{/) || p.code.CSS.match(/^\.([\w-]+) \{/m) || [])[1], own = (p.motion || []).filter(m => !m.inside && m.css && name); return p.code.CSS + (own.length ? '\n\n/* Motion */\n' + [...new Set(own.map(m => m.css.replaceAll('.NAME', '.' + name)))].join('\n\n') : ''); }
+
 function detail(p) {
   const c = p.code, back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
   const dl = el('dl', {}, ...[...p.rows, ...(p.kids.length ? [['Inside', [...new Set(p.kids.map(k => k.name))].join(', ')]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
-  const sw = el('div', { className: 'sw' }, ...p.colours.map(h => { const i = el('i'), s = el('span', { textContent: h }), b = el('button', {}, i, s); i.style.background = h; b.setAttribute('aria-label', 'Copy ' + h); b.onclick = () => copy(s, h); return b; }));
-  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' ? burst3d() : []), dl, sw];
+  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' ? burst3d() : []), dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
   if (!c || c.big) out.push(el('p', { className: 'miss', textContent: c?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : /3D|Canvas/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
   else {
-    const ask = `Turn this ${p.name.toLowerCase()} into a clean, reusable React component.\n- Make the text, links and images props.\n- Make it responsive down to 360px and keyboard accessible.\n- Use my own brand colours and wording: ask me for them first.\n- Keep the layout, spacing and hierarchy.\n\nHTML:\n${c.HTML}\n\nCSS:\n${c.CSS}`;
-    const text = () => tab === 'AI prompt' ? ask : c[tab], pre = el('pre', { tabIndex: 0 }), hint = el('p', { className: 'miss hint' }), cc = el('button', { className: 'go' });
-    const tabs = ['React', 'CSS', 'HTML', 'AI prompt'].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
+    const AI = 'Prompt for AI', text = () => tab === AI ? promptFor(p) : tab === 'CSS' ? cssOf(p) : c[tab], pre = el('pre', { tabIndex: 0 }), hint = el('p', { className: 'miss hint' }), cc = el('button', { className: 'go' });
+    const tabs = ['React', 'CSS', 'HTML', AI].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
+    const pickMake = el('select', {}, ...Object.keys(MAKE).map(k => el('option', { textContent: k, value: k, selected: k === make }))), menu = el('label', { className: 'make' }, 'Build it in', pickMake);
+    pickMake.onchange = () => { make = pickMake.value; try { localStorage.setItem('unstack-make', make); } catch { } show(); };
     const show = () => {
-      const ai = tab === 'AI prompt'; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); pre.classList.toggle('words', ai);
-      ai ? pre.textContent = ask : paintCode(pre, c[tab]); pre.scrollTop = 0; cc.textContent = ai ? 'Copy prompt' : 'Copy code'; delete cc.dataset.t;
-      hint.textContent = ai ? 'Paste this into Claude or ChatGPT, and it will write a finished version of this part for you.' : 'Placeholder words and pictures are used, so you can add your own.';
+      const ai = tab === AI; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); pre.classList.toggle('words', ai); menu.hidden = !ai;
+      ai ? pre.textContent = text() : paintCode(pre, text()); pre.scrollTop = 0; clearTimeout(cc.wait); cc.textContent = ai ? 'Copy prompt' : 'Copy code'; delete cc.dataset.t;
+      hint.textContent = ai ? 'A ready-made message. Paste it into Claude or ChatGPT, and it will write a finished version of this part.' : 'Placeholder words and pictures are used, so you can add your own.';
     }; show();
-    cc.onclick = async () => { const ok = await copy(cc, text()); if (ok) hint.textContent = tab === 'AI prompt' ? 'Copied. Now paste it into Claude or ChatGPT.' : 'Copied. Paste it into your project.'; else { getSelection().selectAllChildren(pre); hint.textContent = 'Your browser blocked copying. The text is selected for you: press Ctrl+C, or Cmd+C on a Mac.'; } };
-    out.push(el('div', { className: 'row' }, ...tabs), hint, el('div', { className: 'row' }, cc), pre);
+    cc.onclick = async () => { const ok = await copy(cc, text()); if (ok) hint.textContent = tab === AI ? 'Copied. Now paste it into Claude or ChatGPT.' : 'Copied. Paste it into your project.'; else { getSelection().selectAllChildren(pre); hint.textContent = 'Your browser blocked copying. The text is selected for you: press Ctrl+C, or Cmd+C on a Mac.'; } };
+    out.push(el('div', { className: 'row' }, ...tabs), hint, menu, el('div', { className: 'row' }, cc), pre);
   }
   side.replaceChildren(...out); side.scrollTop = 0;
 }
+/* ---------- Save picture ---------- */
+const siteName = () => siteId === 'sample' ? 'Kite shop' : siteId === 'unstack' ? 'Unstack, taken apart by itself' : siteId === 'probe' ? 'Space probe' : new URL(site.url).hostname.replace(/^www\./, '');
+/* Draws the burst again on one big canvas, at any size, from the same positions as the stage */
+async function picture() {
+  const W = stage.clientWidth, H = stage.clientHeight, k = Math.min(3, 2400 / Math.max(W, H)), c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+  const g = c.getContext('2d'), probe = el('i'), ink = v => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }; stage.append(probe); g.scale(k, k); g.imageSmoothingQuality = 'high';
+  const lit = g.createRadialGradient(W * .56, H * .42, 0, W * .56, H * .42, Math.hypot(W, H) * .55); lit.addColorStop(0, ink('--lit')); lit.addColorStop(1, ink('--bg')); g.fillStyle = lit; g.fillRect(0, 0, W, H); const on = ink('--on'); probe.remove();
+  await document.fonts.load('700 40px "Familjen Grotesk"').catch(() => { });
+  if (mode) { const shot = await model.shot(); g.drawImage(shot, 0, 0, W, H); }
+  else {
+    const zoom = want.zoom, px = want.px, py = want.py; want.zoom = 1; want.px = want.py = 0; targets();
+    /* The title and buttons aren't in the picture, so the page can use their space */
+    const a = want.tilt * rad, b = want.spin * rad; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; const at = (X, Y, Z) => { const y = X * Math.sin(b) + Y * Math.cos(b); return [X * Math.cos(b) - Y * Math.sin(b), y * Math.cos(a) - Z * Math.sin(a)]; };
+    for (const p of parts) for (const sx of [-.5, .5]) for (const sy of [-.5, .5]) { const [x, y] = at(p.tx + sx * p.w - (!p.depth && sx < 0 ? 330 * p.e : 0), p.ty + sy * p.h, p.tz); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const s = Math.min((W - 60) / (x1 - x0), (H - 130) / (y1 - y0)), ox = W / 2 - (x0 + x1) / 2 * s, oy = (H - 50) / 2 - (y0 + y1) / 2 * s, lay = (X, Y, Z) => { const [x, y] = at(X, Y, Z); g.setTransform(k * s * Math.cos(b), k * s * Math.sin(b) * Math.cos(a), -k * s * Math.sin(b), k * s * Math.cos(b) * Math.cos(a), k * (ox + x * s), k * (oy + y * s)); };
+    const jobs = [], round = p => p.filled || /Picture|Button|Card/.test(p.name) ? Math.min(parseFloat(p.radius) || 0, p.w / 2, p.h / 2) : 0, shape = (p, r) => { g.beginPath(); g.roundRect ? g.roundRect(0, 0, p.w, p.h, r) : g.rect(0, 0, p.w, p.h); };
+    for (const p of parts) {
+      const X = p.tx - p.w / 2, Y = p.ty - p.h / 2, r = round(p);
+      if (p.shadow && p.e) { jobs.push([-90, () => { lay(X + 46 * p.e, Y + 58 * p.e, -90); g.globalAlpha = p.e * DARK; g.drawImage(p.shadow, parseFloat(p.shadow.style.left), parseFloat(p.shadow.style.top), parseFloat(p.shadow.style.width), parseFloat(p.shadow.style.height)); }]); jobs.push([-14, () => { lay(X - 30, p.ty, -14); g.globalAlpha = clamp(p.e * 2 - 1, 0, 1); g.fillStyle = on; g.textAlign = 'right'; g.textBaseline = 'middle'; g.font = `700 ${p.title ? 46 : 62}px "Familjen Grotesk",sans-serif`; g.fillText(p.title || p.name, 0, 0, 430); }]); }
+      if (p.drop) { const h = Math.max(0, p.tz - p.parent.tz), o = clamp(h / 60, 0, 1) * .36; if (o) jobs.push([p.parent.tz + 1.5, () => { lay(X + h * .16, Y + h * .2, p.parent.tz + 1.5); g.globalAlpha = o; g.drawImage(p.drop, parseFloat(p.drop.style.left), parseFloat(p.drop.style.top), parseFloat(p.drop.style.width), parseFloat(p.drop.style.height)); }]); }
+      jobs.push([p.tz, () => { const edge = p.node.querySelector('.edge')?.style.background; if (E > .05) for (let n = p.depth ? 1 : 3; n; n--) { lay(X, Y, p.tz - n * 5); g.globalAlpha = 1; g.fillStyle = edge || '#888'; shape(p, r); g.fill(); } lay(X, Y, p.tz); g.globalAlpha = 1; g.save(); shape(p, r); g.clip(); g.drawImage(p.node.querySelector('.face canvas'), 0, 0, p.w, p.h); if (E > .12) { const l = g.createLinearGradient(0, 0, p.w, p.h); l.addColorStop(0, '#ffffff24'); l.addColorStop(.38, '#ffffff00'); l.addColorStop(.62, '#0a081400'); l.addColorStop(1, '#0a081420'); g.fillStyle = l; g.fillRect(0, 0, p.w, p.h); } g.restore(); }]);
+    }
+    jobs.sort((x, y) => x[0] - y[0]).forEach(j => j[1]()); g.setTransform(k, 0, 0, k, 0, 0); g.globalAlpha = 1; want.zoom = zoom; want.px = px; want.py = py;
+  }
+  const m = Math.max(18, W * .025); g.setTransform(k, 0, 0, k, 0, 0); g.fillStyle = on; g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.font = `700 ${Math.max(18, W * .024)}px "Familjen Grotesk",sans-serif`; g.fillText(siteName(), m, H - m, W * .6); g.textAlign = 'right'; g.font = `500 ${Math.max(12, W * .014)}px "Familjen Grotesk",sans-serif`; g.globalAlpha = .8; g.fillText('unstack-bay.vercel.app', W - m, H - m); return c;
+}
+$('#save').onclick = async e => {
+  const b = e.currentTarget, was = b.innerHTML; if (b.disabled || !parts.length) return; b.disabled = true;
+  try {
+    if (sel) pick(null); const c = await picture(), blob = await new Promise(r => c.toBlob(r, 'image/png')), name = `unstack-${siteName().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.png`, file = new File([blob], name, { type: 'image/png' });
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] }).catch(() => { });
+    else { const a = el('a', { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); }
+    b.textContent = 'Saved';
+  } catch (err) { console.error(err); b.textContent = 'Not saved'; }
+  setTimeout(() => { b.innerHTML = was; b.disabled = false; }, 1500);
+};
 function glow(p){if(hot===p)return;hot?.node.classList.remove('hi');hot=p;p?.node.classList.add('hi')}
-function pick(p){if(p!==sel){close.z=1;close.x=close.y=0}sel=p;glow(null);tip.style.display='none';p?detail(p):list();go()}
+function pick(p){playing.forEach(a=>a.cancel());playing=[];if(p!==sel){close.z=1;close.x=close.y=0}sel=p;glow(null);tip.style.display='none';p?detail(p):list();go()}
 
 /* ---------- The 3D burst ---------- */
 let model = null, visit3d = 0;
@@ -314,7 +410,7 @@ const say = (t, bad) => { note.textContent = t; note.classList.toggle('bad', !!b
 const waitBox = $('#wait'); let waiting = false, done = 0, goal = 0, creep = 0;
 function far(t) {
   const n = t.match(/layer (\d+) of (\d+)/); let a = 0;
-  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/3D scene/.test(t)) a = 34; else if (/^Finding/.test(t)) a = 46; else if (n) a = 50 + 42 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
+  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/3D scene/.test(t)) a = 34; else if (/^Finding/.test(t)) a = 46; else if (/^Reading/.test(t)) a = 90; else if (n) a = 50 + 38 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
   if (a > done) { done = a; } goal = Math.min(98, done + (n ? 42 / n[2] : 12));
 }
 function wait(on, shot) {

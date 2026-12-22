@@ -140,6 +140,8 @@ export async function openModel(host, at, onPick, onHover, progress = () => { })
     isolate(g) { only = g; sel = -1; E = want = 0; layout(); look(); frameAll(true); go(); },
     reset() { sel = -1; look(); frameAll(true); go(); },
     pick,
+    /* A picture of what is on screen now */
+    shot() { renderer.render(scene, camera); return createImageBitmap(renderer.domElement); },
     close() { alive = false; ro.disconnect(); controls.dispose(); maps.forEach(m => m.dispose()); pieces.forEach(p => { p.mesh.geometry.dispose(); p.mat.dispose(); }); renderer.dispose(); renderer.forceContextLoss(); el.remove(); },
   };
 }

@@ -37,6 +37,15 @@ To take apart a site you are building on your own computer, allow local addresse
 
 To improve a wrong name, edit `nameSection` or `namePart` in `inpage.js`, delete that site's folder in `data/`, and paste the link again.
 
+## What it reads
+
+- **Parts:** each part's look, with React, CSS and HTML to start from
+- **Motion:** animations and hover effects from the stylesheets, and ones started by scripts, with a Play button
+- **Style:** the site's colours, type, spacing and corners, ready to copy as CSS variables
+- **Built with:** frameworks, site builders and tools that leave a clear mark on the page (`deep.js`)
+
+All of it comes from what the browser already receives. No AI runs inside, and server code can't be seen.
+
 ## Limits
 
 - Sites that need a sign-in or refuse automated visits won't open. The tool says so and does not try to get around it.
