@@ -1,4 +1,4 @@
-/* Runs inside the visited page. Finds the parts by rule, measures them and writes their code.
+/* Runs inside the visited page. Finds the parts by rule, and measures them. (grab.js copies their code.)
    Returns plain data; adds data-td="depth" marks so capture.js can photograph one layer at a time. */
 export function inspect({ maxH, maxParts }) {
   const W = document.documentElement.clientWidth;
@@ -133,63 +133,15 @@ export function inspect({ maxH, maxParts }) {
   const flow = parts.filter(p => !p.depth && !p.side && !p.over).sort((a, b) => a.y - b.y);
   if (!sides.length) flow.forEach(p => { p.x = 0; p.w = W; });
   const extra = [];
-  flow.forEach((p, i) => { const next = flow[i + 1], start = i ? null : 0; if (start === 0 && p.y > 0 && p.y < 60) { p.h += p.y; p.y = 0; } if (!next) return; const gap = next.y - (p.y + p.h); if (gap > 0 && gap <= 180) p.h += gap; else if (gap > 180) extra.push({ parent: -1, depth: 0, name: 'Section', why: 'Part of the page between two sections', x: p.x, y: p.y + p.h, w: p.w, h: gap, filled: false, radius: '0px', colours: [], rows: [['Size', Math.round(p.w) + ' × ' + Math.round(gap) + ' px']], code: null }); });
+  flow.forEach((p, i) => { const next = flow[i + 1], start = i ? null : 0; if (start === 0 && p.y > 0 && p.y < 60) { p.h += p.y; p.y = 0; } if (!next) return; const gap = next.y - (p.y + p.h); if (gap > 0 && gap <= 180) p.h += gap; else if (gap > 180) extra.push({ parent: -1, depth: 0, name: 'Section', why: 'Part of the page between two sections', x: p.x, y: p.y + p.h, w: p.w, h: gap, filled: false, radius: '0px', colours: [], rows: [['Size', Math.round(p.w) + ' × ' + Math.round(gap) + ' px']] }); });
 
-  /* ---- Facts and code ---- */
+  /* ---- Facts ---- */
   const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const hexes = new Map();
   const hex = c => { if (!hexes.has(c)) { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; hexes.set(c, d[3] > 250 ? '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('') : c); } return hexes.get(c); };
   const px = v => v.replace(/(\d+\.\d+)px/g, (_, n) => Math.round(n) + 'px');
   const own = e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim());
-  const VOID = /^(input|img|br|hr)$/;
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  function diff(el, root) {
-    const s = read(el), b = base(el.localName), up = root ? null : read(el.parentElement), o = {};
-    const resets = /^(button|input|select|textarea|h\d|b|strong|em|a|i|code|pre)$/.test(el.localName);
-    for (const p of INH) if (up && !resets ? s[p] !== up[p] : s[p] !== b[p] || (up && s[p] !== up[p])) o[p] = s[p];
-    for (const p of OWN) if (s[p] !== b[p]) o[p] = s[p];
-    if (s.position === 'static') for (const p of ['top', 'left', 'right', 'bottom']) delete o[p];
-    if (/%/.test(b['max-width']) && o['max-width'] === '100%') delete o['max-width'];
-    return o;
-  }
-  const NICE = { h1: 'title', h2: 'title', h3: 'title', h4: 'title', p: 'text', a: 'link', img: 'picture', svg: 'icon', input: 'field', button: 'button', ul: 'list', li: 'item', span: 'label', nav: 'links' };
-  function code(p, root) {
-    if (/^(3D scene|Canvas|Video)$/.test(p.name)) return null;
-    if (root.querySelectorAll('*').length > 260) return { big: true };
-    const rules = new Map(), used = {}, colours = new Map();
-    const name = p.name.toLowerCase().replace(/\W+/g, '-').replace(/^(\d)/, 'x$1');
-    const paint = v => v.replace(/(rgba?|oklch|oklab|lab|lch|color|hsla?)\([^)]*\)/g, m => { const h = hex(m); if (h[0] !== '#') return h; if (!colours.has(h)) colours.set(h, '--colour-' + (colours.size + 1)); return `var(${colours.get(h)})`; });
-    const css = (el, top) => {
-      const o = diff(el, top), s = read(el), r = box(el);
-      if (top) for (const k of ['margin', 'position', 'top', 'left', 'right', 'bottom', 'z-index', 'transform', 'align-self', 'justify-self', 'opacity', 'flex-grow', 'flex-shrink', 'flex-basis']) delete o[k];
-      const g = o['grid-template-columns'];
-      if (g && /^[\d.]+px( [\d.]+px)*$/.test(g)) { const c = g.split(' ').map(parseFloat), m = Math.min(...c.filter(Boolean)); o['grid-template-columns'] = c.every(v => Math.abs(v - m) < 2) ? `repeat(${c.length}, minmax(0, 1fr))` : c.map(v => +(v / m).toFixed(2) + 'fr').join(' '); } else if (g) delete o['grid-template-columns'];
-      if (/^(img|svg|picture|video|canvas)$/.test(el.localName)) { o.width = r.w > 200 ? '100%' : Math.round(r.w) + 'px'; o.height = Math.round(r.h) + 'px'; o.background = '#ddd'; delete o['background-color']; }
-      else if (s['background-image'].includes('gradient(') && !s['background-image'].includes('url(')) o['background-image'] = s['background-image'];
-      return Object.entries(o).filter(([, v]) => v).map(([k, v]) => `  ${k}: ${paint(px(v))};`).join('\n');
-    };
-    const cls = (el, top) => { const c = css(el, top); if (!c) return ''; if (rules.has(c)) return rules.get(c); let n = top ? name : NICE[el.localName] || 'box'; used[n] = (used[n] || 0) + 1; if (used[n] > 1) n += '-' + used[n]; rules.set(c, n); return n; };
-    /* Their structure and spacing, your words and pictures */
-    const filler = el => { const h = el.closest('h1,h2,h3,h4,h5,h6'), b = el.closest('button,a'); return h ? 'Your heading' : b ? 'Label' : words(el).length > 40 ? 'Your text goes here. Keep it about this long so the layout holds.' : 'Your text'; };
-    const out = (el, jsx, pad, top) => {
-      const t = el.localName, c = cls(el, top); let a = c ? ` ${jsx ? 'className' : 'class'}="${c}"` : '';
-      if (t === 'svg') return `${pad}<svg${a} viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="currentColor" /></svg>`;
-      if (/^(img|picture|video|canvas)$/.test(t)) return `${pad}<img${a} src="/your-image.jpg" alt=""${jsx ? ' />' : '>'}`;
-      if (t === 'a') a += ' href="#"';
-      if (t === 'input') a += ` type="${esc(el.type || 'text')}" placeholder="Your hint"`;
-      if (t === 'button') a += ' type="button"';
-      if (VOID.test(t)) return `${pad}<${t}${a}${jsx ? ' />' : '>'}`;
-      const tag = /-/.test(t) ? 'div' : t, kids = [...el.childNodes].filter(n => n.nodeType === 1 ? !skip.test(n.localName) && read(n).display !== 'none' : n.nodeType === 3 && n.data.trim());
-      if (!kids.length) return `${pad}<${tag}${a}></${tag}>`;
-      if (kids.every(n => n.nodeType === 3)) return `${pad}<${tag}${a}>${filler(el)}</${tag}>`;
-      return `${pad}<${tag}${a}>\n${kids.map(n => n.nodeType === 3 ? `${pad}  ${filler(el)}` : out(n, jsx, pad + '  ', false)).join('\n')}\n${pad}</${tag}>`;
-    };
-    const jsx = out(root, true, '    ', true); for (const k in used) delete used[k]; rules.clear(); const html = out(root, false, '', true);
-    const N = name.replace(/(^|-)(\w)/g, (_, a, b) => b.toUpperCase());
-    const vars = colours.size ? `:root {\n  /* Swap these for your own colours */\n${[...colours].map(([h, v]) => `  ${v}: ${h};`).join('\n')}\n}\n\n` : '';
-    return { React: `import './${N}.css';\n\nexport function ${N}() {\n  return (\n${jsx}\n  );\n}`, CSS: `${vars}* { box-sizing: border-box; }\n\n` + [...rules].map(([c, n]) => `.${n} {\n${c}\n}`).join('\n\n'), HTML: html };
-  }
   parts.forEach((p, i) => {
     const el = els[i], s = read(el), all = [el, ...el.querySelectorAll('*')].slice(0, 400), cols = new Set(), fonts = new Set();
     for (const e of all) { if (skip.test(e.localName) || e.closest('svg')) continue; const q = read(e); if (solid(q['background-color'])) cols.add(hex(q['background-color'])); if (own(e)) { cols.add(hex(q.color)); fonts.add(q['font-family'].split(',')[0].replace(/["']/g, '') + ' ' + q['font-weight'] + ', ' + px(q['font-size'])); } }
@@ -199,7 +151,6 @@ export function inspect({ maxH, maxParts }) {
     p.radius = s['border-radius'];
     p.filled = solid(s['background-color']);
     p.rows = [['Size', Math.round(box(el).w) + ' × ' + Math.round(box(el).h) + ' px'], ['Type', [...fonts].slice(0, 4).join('\n')], ['Layout', /flex/.test(s.display) ? (s['flex-direction'].startsWith('column') ? 'Flex column' : 'Flex row') : /grid/.test(s.display) ? s['grid-template-columns'].split(' ').length + '-column grid' : ''], ['Gap', /[1-9]/.test(s.gap) ? px(s.gap) : ''], ['Padding', /[1-9]/.test(s.padding) ? px(s.padding) : ''], ['Corners', /[1-9]/.test(s['border-radius']) ? px(s['border-radius']) : '']].filter(r => r[1]);
-    try { p.code = code(p, el); } catch { p.code = null; }
   });
   frame.remove();
   parts.push(...extra);

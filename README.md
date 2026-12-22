@@ -32,14 +32,22 @@ To take apart a site you are building on your own computer, allow local addresse
 | `capture.js` | Opens the site in Chromium and photographs each layer |
 | `scene3d.js` | Listens for Three.js scenes, waits for them to finish loading, copies their objects |
 | `public/model.js` | The 3D burst viewer |
-| `inpage.js` | Runs inside the site: finds the parts by rule, reads their styles, writes the code |
+| `inpage.js` | Runs inside the site: finds the parts by rule and measures them |
+| `grab.js` | Runs inside the site: copies each part's structure, styles and hover effects |
+| `public/component.js` | Turns a copied part into HTML, React, Tailwind or a whole page, and checks it is safe to show |
+| `public/lab.js` | The playground and the mashup |
 | `public/app.js` | The 3D stage and the side panel |
 
 To improve a wrong name, edit `nameSection` or `namePart` in `inpage.js`, delete that site's folder in `data/`, and paste the link again.
 
+## What you can do with a part
+
+- **Playground:** open it as real code, click any piece, change its words, colours, corners and spacing, then copy your version
+- **Mashup:** collect parts from different sites and arrange them into one page. It bursts apart in 3D too, and downloads as one HTML file
+
 ## What it reads
 
-- **Parts:** each part's look, with React, CSS and HTML to start from
+- **Parts:** each part's look, and working code for it as HTML, React, Tailwind or CSS, hover effects included
 - **Motion:** animations and hover effects from the stylesheets, and ones started by scripts, with a Play button
 - **Style:** the site's colours, type, spacing and corners, ready to copy as CSS variables
 - **Built with:** frameworks, site builders and tools that leave a clear mark on the page (`deep.js`)
@@ -53,7 +61,8 @@ All of it comes from what the browser already receives. No AI runs inside, and s
 - A 3D scene, canvas or video becomes one still picture with no code. Three.js scenes can also be burst into their objects; scenes made with other tools (Unity, Babylon.js, plain WebGL) can't yet.
 - 3D models can be looked at but not downloaded: they belong to their creators.
 - Custom shader effects aren't copied, so a 3D object may look plainer than on the site.
-- Copied code keeps the structure and spacing, with placeholder words and pictures. Use your own content and colours.
+- Copied code keeps the structure, styles and hover effects. Photos, logos and long texts become placeholders, because they belong to the site. Features run by the site's own scripts, such as search, don't come along.
+- Only the wide layout is read, so the small-screen rules in copied code are worked out, not copied.
 
 ## Putting it online
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { inspect } from './inpage.js';
 import { hook, census, extract } from './scene3d.js';
+import { grab, grabMotion } from './grab.js';
 import { watch, builtWith, motionOf, styleOf } from './deep.js';
 import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 
@@ -101,6 +102,7 @@ async function once(url, dir, say, follow, run = {}) {
     /* Download activity, so we can tell a loading screen from a finished scene */
     /* Stylesheets, kept as text: the page itself isn't allowed to read ones from other addresses */
     const sheets = {}; let sheetSize = 0; page.on('response', async q => { if (q.request().resourceType() !== 'stylesheet' || sheetSize > 3e6) return; const t = await q.text().catch(() => ''); if (t && sheetSize + t.length < 4e6) { sheets[q.url()] = t; sheetSize += t.length; } });
+    const asked = []; page.on('request', q => { if (q.url().startsWith('https://fonts.googleapis.com/css') && asked.length < 5) asked.push(q.url()); });
     const net = { open: new Map(), last: Date.now() };
     page.on('request', q => { net.open.set(q, Date.now()); net.last = Date.now(); });
     for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, q => { net.open.delete(q); net.last = Date.now(); });
@@ -232,6 +234,8 @@ async function once(url, dir, say, follow, run = {}) {
     await still();
     await page.waitForTimeout(300);
     stop();
+    /* The code of every part, read while nothing moves */
+    data.grab = await Promise.race([page.evaluate(grab).catch(e => { console.log('Copying the code:', e.message.split('\n')[0]); return null; }), new Promise(r => setTimeout(r, 25000, null))]);
     /* Very tall pages are photographed at normal size: at 1.5x they pass the browser's picture limit */
     const sharp = data.height <= 6000;
     /* In tiles, because one giant picture of a long page needs a lot of memory */
@@ -261,6 +265,8 @@ async function once(url, dir, say, follow, run = {}) {
     await soon(page.evaluate(() => { document.getElementById('td-calm')?.remove(); }), 3000);
     const moves = await soon(page.evaluate(motionOf, sheets), 14000);
     for (const [i, m] of Object.entries(moves || {})) if (data.parts[i]) data.parts[i].motion = m;
+    const extra = data.grab && await soon(page.evaluate(grabMotion), 11000); if (extra) Object.assign(data.grab, extra);
+    data.fonts = Object.keys(sheets).concat(asked).filter(u => /^https:\/\/fonts\.googleapis\.com\/css/.test(u)).filter((u, i, a) => a.indexOf(u) === i).slice(0, 5);
     data.built = await soon(page.evaluate(builtWith, landed ? await landed.allHeaders().catch(() => ({})) : {}), 6000);
     data.style = await soon(page.evaluate(styleOf, data.height), 8000);
     Object.assign(data, { url, tile: TILE, tiles, scale: sharp ? SCALE : 1, cut: data.full > MAX_H + 40, made: Date.now() });

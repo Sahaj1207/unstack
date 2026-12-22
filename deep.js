@@ -74,7 +74,7 @@ export function motionOf(sheets) {
   for (const s of document.styleSheets) { let r = null; try { r = s.cssRules; } catch { } if (r) lists.push(r); else { const text = sheets[s.href]; if (text) try { const n = new CSSStyleSheet(); n.replaceSync(text); lists.push(n.cssRules); } catch { } } }
   for (const s of document.adoptedStyleSheets || []) try { lists.push(s.cssRules); } catch { }
   const split = s => { const out = []; let d = 0, a = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { a += c + (s[++i] || ''); continue; } if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; if (c === ',' && !d) { out.push(a.trim()); a = ''; } else a += c; } out.push(a.trim()); return out; };
-  const take = (sel, style) => { const p = {}; for (const k of style) if (KEEP.test(k)) { const v = style.getPropertyValue(k); if (v) p[k] = v; } if (Object.keys(p).length) for (const one of split(sel)) { const m = one.match(/(?<!\\):hover/); if (m && hovers.length < 6000) hovers.push([one, p]); } };
+  const take = (sel, style) => { const p = {}, vars = {}; for (const k of style) if (k.startsWith('--')) vars[k] = style.getPropertyValue(k).trim(); for (const k of style) if (KEEP.test(k)) { const v = style.getPropertyValue(k); if (v) p[k] = v; } if (Object.keys(p).length) for (const one of split(sel)) { const m = one.match(/(?<!\\):hover/); if (m && hovers.length < 6000) hovers.push([one, p, vars]); } };
   const walk = (rules, up) => {
     for (const r of rules) {
       if (css.length < 4e5) css += r.cssText.slice(0, 600);
@@ -87,7 +87,7 @@ export function motionOf(sheets) {
     }
   };
   for (const l of lists) try { walk(l, ''); } catch { }
-  window.__tdCss = css;
+  window.__tdCss = css; window.__tdHovers = hovers; window.__tdFrames = frames;
 
   const fill = (v, el) => { const s = getComputedStyle(el); for (let i = 0; i < 6 && /var\(/.test(v); i++) v = v.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*(?:\([^()]*\)[^()]*)*))?\)/g, (_, n, d) => s.getPropertyValue(n).trim() || (d ?? '').trim()); return v.replace(/\s+/g, ' ').trim(); };
   const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), hex = c => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#010203'; cx.fillStyle = c; if (cx.fillStyle === '#010203') return ''; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; return d[3] < 20 ? '' : '#' + [d[0], d[1], d[2]].map(x => x.toString(16).padStart(2, '0')).join(''); };

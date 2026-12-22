@@ -1,4 +1,6 @@
 /* The stage: turns a captured site (site.json plus one photo per layer) into slabs you can pull apart. */
+import { cut, write } from '/component.js';
+import { addPart, example, openLab, openMash, tray } from '/lab.js';
 const $ = s => document.querySelector(s), stage = $('#stage'), scene = $('#scene'), side = $('#side'), tip = $('#tip'), pull = $('#pull'), boom = $('#boom'), note = $('#note');
 let DARK = .8; { const m = matchMedia('(prefers-color-scheme:dark)'), f = () => { DARK = m.matches ? .8 : .42; }; f(); m.addEventListener('change', f); }
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -154,7 +156,7 @@ function setE(v,view){E=v;label();if(view){want.zoom=1;want.px=want.py=0;want.ti
 
 
 /* ---------- Side panel. Everything from a site is written as text, never as markup. ---------- */
-let tab = 'React';
+let tab = 'HTML';
 async function copy(b, text) {
   const was = b.dataset.t ??= b.textContent; let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch {
@@ -198,10 +200,12 @@ function paintCode(pre, text) {
 }
 let helpOpen = false;
 function help() {
-  const d = el('details', { className: 'help', open: helpOpen }, el('summary', { textContent: 'How it works' }), el('ol', {}, ...['Paste a link. A hidden browser opens the page and scrolls to the end.', 'It finds the parts, such as the menu, headings, cards and buttons, and photographs each layer.', 'Pull the layers apart, then click any part for its fonts, colours, spacing and code.'].map(t => el('li', { textContent: t }))), el('p', { textContent: 'Copied code uses placeholder words and pictures, so you add your own. Scroll to zoom where you point. Drag to turn. Hold Shift and drag to move.' }));
+  const d = el('details', { className: 'help', open: helpOpen }, el('summary', { textContent: 'How it works' }), el('ol', {}, ...['Paste a link. A hidden browser opens the page and scrolls to the end.', 'It finds the parts, such as the menu, headings, cards and buttons, and photographs each layer.', 'Pull the layers apart, then click any part for its fonts, colours, spacing and code.', 'Open a part in the playground to change it, or add it to your mashup and build a page.'].map(t => el('li', { textContent: t }))), el('p', { textContent: 'Photos, logos and long texts are swapped for placeholders, because they belong to the site. Scroll to zoom where you point. Drag to turn. Hold Shift and drag to move.' }));
   d.ontoggle = () => { helpOpen = d.open; }; return d;
 }
 const again = () => { if (isExample(siteId)) return []; const b = el('button', { className: 'again', textContent: 'Capture again' }); b.onclick = () => { $('#url').value = site.url; take(site.url, true); }; return [b]; };
+/* Before anything is picked, say that parts can be combined */
+function mashRow() { const n = tray.items.length, b = el('button', { className: 'mashrow' }, el('b', { textContent: n ? `Your mashup (${n} part${n > 1 ? 's' : ''})` : 'Mashup' }), el('span', { textContent: n ? 'Arrange them into one page' : 'Build one page from parts of different sites' })); b.onclick = enterMash; return b; }
 function list() {
   const tree = el('ul', { className: 'tree' }, ...parts.map(p => { const b = el('button', {}, thumb(p), el('em', { textContent: p.title || p.name }), el('span', { textContent: `${Math.round(p.w)} × ${Math.round(p.h)}` })); b.onclick = () => pick(p); b.onmouseenter = b.onfocus = () => glow(p); b.onmouseleave = b.onblur = () => glow(null); const li = el('li', { className: 'l' + p.depth }, b); li.style.paddingLeft = p.depth * 18 + 'px'; return li; }));
   /* sections come first in the data; show each one with its own parts under it */
@@ -209,7 +213,7 @@ function list() {
   tree.replaceChildren(...order.map(p => tree.children[p.i]).map(n => n));
   const names = (site.built || []).filter(b => !/Hosting|Fonts|Server/.test(b.kind)).slice(0, 3).map(b => b.name).join(', ');
   const why = site.cut ? 'This page is extremely long, so only the first part of it is shown.' : names ? `Built with ${names}.` : 'Pick one here or on the stage.';
-  const body = { Parts: () => [...burst3d(), ...again(), ...shelf(), help(), tree], Style: () => styleTab(), 'Built with': () => builtTab() }[view]();
+  const body = { Parts: () => [...burst3d(), ...again(), ...shelf(), mashRow(), help(), tree], Style: () => styleTab(), 'Built with': () => builtTab() }[view]();
   side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: why }), views(), ...body); side.scrollTop = 0;
 }
 /* ---------- Style and Built with ---------- */
@@ -262,31 +266,55 @@ function motion(p) {
 /* What the prompt asks for. The words change; the part's HTML and CSS stay the same. */
 const MAKE = { React: 'React component', 'React and Tailwind': 'React component styled with Tailwind CSS', Vue: 'Vue 3 component', Svelte: 'Svelte component', Angular: 'Angular component', 'HTML and CSS': 'piece of plain HTML and CSS', 'HTML and Tailwind': 'piece of HTML styled with Tailwind CSS', Flutter: 'Flutter widget', 'React Native': 'React Native component', SwiftUI: 'SwiftUI view' };
 let make = 'React'; try { const m = localStorage.getItem('unstack-make'); if (MAKE[m]) make = m; } catch { }
-function promptFor(p) {
-  const c = p.code, phone = /Flutter|Native|SwiftUI/.test(make), plain = /^HTML/.test(make);
-  return [`Turn this ${p.name.toLowerCase()} into a clean, reusable ${MAKE[make]}.`, plain ? '- Keep the text, links and images easy to swap.' : `- Let me pass in the text, links and images${phone ? '' : ' as props'}.`, phone ? '- Make it fit small and large phones, and work with screen readers.' : '- Make it responsive down to 360px and keyboard accessible.', '- Use my own brand colours and wording: ask me for them first.', '- Keep the layout, spacing and hierarchy.', ...(p.motion?.length ? ['- Keep the motion described below, and turn it off for people who prefer less motion.', '', 'Motion:', ...p.motion.map(m => `- ${WHEN[m.on]}${m.inside ? ' (on something inside)' : ''}: ${m.text.toLowerCase()}${m.ease && m.ease !== 'ease' ? `, ${m.ease}` : ''}`)] : []), '', 'HTML:', c.HTML, '', 'CSS:', cssOf(p)].join('\n');
+function promptFor(p, code) {
+  const phone = /Flutter|Native|SwiftUI/.test(make), plain = /^HTML/.test(make);
+  return [`Turn this ${p.name.toLowerCase()} into a clean, reusable ${MAKE[make]}.`, plain ? '- Keep the text, links and images easy to swap.' : `- Let me pass in the text, links and images${phone ? '' : ' as props'}.`, phone ? '- Make it fit small and large phones, and work with screen readers.' : '- Make it responsive down to 360px and keyboard accessible.', '- Use my own brand colours and wording: ask me for them first.', '- Keep the layout, spacing and hierarchy.', ...(p.motion?.length ? ['- Keep the motion described below, and turn it off for people who prefer less motion.', '', 'Motion:', ...p.motion.map(m => `- ${WHEN[m.on]}${m.inside ? ' (on something inside)' : ''}: ${m.text.toLowerCase()}${m.ease && m.ease !== 'ease' ? `, ${m.ease}` : ''}`)] : []), '', 'Working code to start from:', code].join('\n');
 }
-/* The part's CSS with its motion added */
-function cssOf(p) { const name = (p.code.CSS.match(/\n\.([\w-]+) \{/) || p.code.CSS.match(/^\.([\w-]+) \{/m) || [])[1], own = (p.motion || []).filter(m => !m.inside && m.css && name); return p.code.CSS + (own.length ? '\n\n/* Motion */\n' + [...new Set(own.map(m => m.css.replaceAll('.NAME', '.' + name)))].join('\n\n') : ''); }
+/* Captures made before parts could be copied exactly still have their older code */
+const olderCode = p => ({ React: p.code.React, HTML: p.code.HTML, CSS: p.code.CSS });
+const AI = 'Prompt for AI', KINDS = ['HTML', 'React', 'Tailwind', 'CSS', AI];
+/* The code box, shared by a part's page and the playground. part() gives the part as it is right now. */
+function codeBox(p, part, old) {
+  const kinds = old ? ['React', 'CSS', 'HTML', AI] : KINDS; if (!kinds.includes(tab)) tab = 'HTML';
+  const code = k => old ? old[k] : write(part(), k), text = () => tab === AI ? promptFor(p, old ? `${old.HTML}\n\n${old.CSS}` : code('HTML')) : code(tab), pre = el('pre', { tabIndex: 0 }), hint = el('p', { className: 'miss hint' }), cc = el('button', { className: 'go' });
+  const tabs = kinds.map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
+  const pickMake = el('select', {}, ...Object.keys(MAKE).map(k => el('option', { textContent: k, value: k, selected: k === make }))), menu = el('label', { className: 'make' }, 'Build it in', pickMake);
+  pickMake.onchange = () => { make = pickMake.value; try { localStorage.setItem('unstack-make', make); } catch { } show(); };
+  /* Very long lines, such as the placeholder picture, are shortened on screen only */
+  const brief = t => t.replace(/(data:image\/svg\+xml,)[^"')\s]{40,}/g, '$1…'), fill = () => { const t = text(); tab === AI ? pre.textContent = brief(t) : paintCode(pre, brief(t)); };
+  const HINT = { HTML: 'One block that works on its own. Paste it into any page.', React: 'One file that works on its own. Save it as a .jsx file.', Tailwind: 'Needs Tailwind CSS 4 in your project.', CSS: 'Only the styles.', [AI]: 'A ready-made message. Paste it into Claude or ChatGPT, and it will write a finished version of this part.' };
+  const show = () => { const ai = tab === AI; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); pre.classList.toggle('words', ai); menu.hidden = !ai; fill(); pre.scrollTop = 0; clearTimeout(cc.wait); cc.textContent = ai ? 'Copy prompt' : 'Copy code'; delete cc.dataset.t; hint.textContent = old && !ai ? 'Placeholder words and pictures are used, so you can add your own.' : HINT[tab]; }; show();
+  cc.onclick = async () => { const ok = await copy(cc, text()); if (ok) hint.textContent = tab === AI ? 'Copied. Now paste it into Claude or ChatGPT.' : 'Copied. Paste it into your project.'; else { pre.textContent = text(); getSelection().selectAllChildren(pre); hint.textContent = 'Your browser blocked copying. The text is selected for you: press Ctrl+C, or Cmd+C on a Mac.'; } };
+  let wait = 0; return { box: el('div', { className: 'code' }, el('h3', { textContent: 'Code' }), el('div', { className: 'row' }, ...tabs), hint, menu, el('div', { className: 'row' }, cc), pre), refresh() { clearTimeout(wait); wait = setTimeout(fill, 160); } };
+}
+
+/* ---------- Playground and mashup ---------- */
+const labUi = { top: () => $('#head').offsetHeight + 20, label: () => label(), copy };
+/* "Add to mashup", and once pressed, the way there */
+function adder(part) {
+  const add = el('button', { textContent: 'Add to mashup' }), see = el('button', { className: 'clear', hidden: true });
+  add.onclick = () => { const ok = addPart(part()); count(); add.textContent = ok ? 'Added' : 'The mashup is full'; clearTimeout(add.wait); add.wait = setTimeout(() => { add.textContent = 'Add to mashup'; }, 1600); see.hidden = false; see.textContent = `See your mashup (${tray.items.length})`; }; see.onclick = () => enterMash(); return el('div', { className: 'row add' }, add, see);
+}
+const count = () => { const n = tray.items.length, b = $('#mash'); b.hidden = !n; b.textContent = `Mashup (${n})`; };
+function enterLab(p, part) {
+  if (mode) leaveModel(); mode = 'lab'; scene.style.display = 'none'; host.hidden = false; stage.classList.add('near', 'inlab');
+  model = openLab(host, side, part, { ...labUi, back: () => { leaveModel(); pick(p); }, add: adder, code: get => codeBox(p, get) }); label();
+}
+function enterMash() {
+  if (mode) leaveModel(); if (sel) pick(null); mode = 'mash'; scene.style.display = 'none'; host.hidden = false; stage.classList.add('near', 'inmash');
+  model = openMash(host, side, { ...labUi, count, back: leaveModel, example: async () => { const [a, b] = await Promise.all(['sample', 'unstack'].map(id => ready(id))); example([[a.data, 'Kite shop', [['Navbar', 0], ['Hero', 0], ['Card', 0], ['Card', 1], ['Card', 2]]], [b.data, 'Unstack', [['Form', 0, 'half'], ['Button', 1]]], [a.data, 'Kite shop', [['Strip', 0]]]]); } }); label();
+}
+$('#mash').onclick = () => { if (mode !== 'mash') enterMash(); }; count();
 
 function detail(p) {
-  const c = p.code, back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
+  const back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
   const dl = el('dl', {}, ...[...p.rows, ...(p.kids.length ? [['Inside', [...new Set(p.kids.map(k => k.name))].join(', ')]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
-  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' || p.name === 'Live background' ? burst3d() : []), dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
-  if (!c || c.big) out.push(el('p', { className: 'miss', textContent: c?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : /3D|Canvas/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
-  else {
-    const AI = 'Prompt for AI', text = () => tab === AI ? promptFor(p) : tab === 'CSS' ? cssOf(p) : c[tab], pre = el('pre', { tabIndex: 0 }), hint = el('p', { className: 'miss hint' }), cc = el('button', { className: 'go' });
-    const tabs = ['React', 'CSS', 'HTML', AI].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
-    const pickMake = el('select', {}, ...Object.keys(MAKE).map(k => el('option', { textContent: k, value: k, selected: k === make }))), menu = el('label', { className: 'make' }, 'Build it in', pickMake);
-    pickMake.onchange = () => { make = pickMake.value; try { localStorage.setItem('unstack-make', make); } catch { } show(); };
-    const show = () => {
-      const ai = tab === AI; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); pre.classList.toggle('words', ai); menu.hidden = !ai;
-      ai ? pre.textContent = text() : paintCode(pre, text()); pre.scrollTop = 0; clearTimeout(cc.wait); cc.textContent = ai ? 'Copy prompt' : 'Copy code'; delete cc.dataset.t;
-      hint.textContent = ai ? 'A ready-made message. Paste it into Claude or ChatGPT, and it will write a finished version of this part.' : 'Placeholder words and pictures are used, so you can add your own.';
-    }; show();
-    cc.onclick = async () => { const ok = await copy(cc, text()); if (ok) hint.textContent = tab === AI ? 'Copied. Now paste it into Claude or ChatGPT.' : 'Copied. Paste it into your project.'; else { getSelection().selectAllChildren(pre); hint.textContent = 'Your browser blocked copying. The text is selected for you: press Ctrl+C, or Cmd+C on a Mac.'; } };
-    out.push(el('div', { className: 'row' }, ...tabs), hint, menu, el('div', { className: 'row' }, cc), pre);
-  }
+  const drawn = /^(3D scene|Live background|Canvas|Video)$/.test(p.name), part = !drawn && site.grab ? cut(site, p, siteName()) : null, usable = part && !part.big, acts = [];
+  if (usable) { const go = el('button', { className: 'go', textContent: 'Open in playground' }); go.onclick = () => enterLab(p, part); acts.push(el('div', { className: 'row' }, go), adder(() => part)); }
+  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' || p.name === 'Live background' ? burst3d() : []), ...acts, dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
+  if (usable) out.push(codeBox(p, () => part).box);
+  else if (p.code && !p.code.big) out.push(el('p', { className: 'miss hint', textContent: 'This site was captured before parts could be copied exactly. Capture it again for the playground and better code.' }), codeBox(p, null, olderCode(p)).box);
+  else out.push(el('p', { className: 'miss', textContent: part?.big || p.code?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : drawn && !/Video/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
   side.replaceChildren(...out); side.scrollTop = 0;
 }
 /* ---------- Save picture ---------- */
@@ -348,7 +376,7 @@ async function enterModel() {
   } catch (e) { console.error(e); if (my !== visit3d) return; say('The 3D scene could not be shown in this browser.', true); leaveModel(); }
   stage.classList.remove('busy'); label();
 }
-function leaveModel() { visit3d++; stage.classList.remove('busy'); if (/^Loading the 3D/.test(note.textContent)) say(''); model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
+function leaveModel() { visit3d++; stage.classList.remove('busy', 'inlab', 'inmash'); spinning = false; $('#spin').setAttribute('aria-pressed', false); if (/^Loading the 3D/.test(note.textContent)) say(''); model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
 function hover3d(i, e) {
   if (i < 0 || !model) { tip.style.display = 'none'; stage.style.cursor = ''; return; }
   const p = model.pieces[i], r = stage.getBoundingClientRect(); stage.style.cursor = 'pointer';
@@ -386,9 +414,9 @@ function pieceDetail(i) {
 /* ---------- Hands ---------- */
 const ptr=new Map();let sliding=false,moved=0,down=null,pinch=0;
 const partAt=e=>{const n=e.target.closest?.('.part');return n?parts[n.dataset.i]:null};
-stage.addEventListener('pointerdown',e=>{if(mode||e.target.closest('#bar,#by,#head form'))return;ptr.set(e.pointerId,e);sliding=e.button===2||e.shiftKey;moved=ptr.size>1?99:0;down=partAt(e);stage.setPointerCapture(e.pointerId);pinch=0});
+stage.addEventListener('pointerdown',e=>{if(mode||e.target.closest('#bar,#by,#mash,#head form'))return;ptr.set(e.pointerId,e);sliding=e.button===2||e.shiftKey;moved=ptr.size>1?99:0;down=partAt(e);stage.setPointerCapture(e.pointerId);pinch=0});
 stage.addEventListener('pointermove',e=>{if(mode)return;const o=ptr.get(e.pointerId);
-  if(!o){const p=e.target.closest('#bar,#by,#head form')||sel?null:partAt(e);glow(p);tip.style.display=p?'block':'none';if(p){tip.textContent=p.title||p.name;const r=stage.getBoundingClientRect();tip.style.transform=`translate(${clamp(e.clientX-r.left+14,0,r.width-130)}px,${e.clientY-r.top+16}px)`}return}
+  if(!o){const p=e.target.closest('#bar,#by,#mash,#head form')||sel?null:partAt(e);glow(p);tip.style.display=p?'block':'none';if(p){tip.textContent=p.title||p.name;const r=stage.getBoundingClientRect();tip.style.transform=`translate(${clamp(e.clientX-r.left+14,0,r.width-130)}px,${e.clientY-r.top+16}px)`}return}
   const dx=e.clientX-o.clientX,dy=e.clientY-o.clientY;ptr.set(e.pointerId,e);moved+=Math.abs(dx)+Math.abs(dy);
   if(ptr.size===2){const[a,b]=[...ptr.values()],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinch)zoomAt(d/pinch,(a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2,down);pinch=d;pan(dx/2,dy/2)}
   else if(moved>5&&(sel||sliding)){pan(dx,dy);tip.style.display='none'}
@@ -400,8 +428,8 @@ stage.addEventListener('contextmenu',e=>e.preventDefault());
 pull.oninput=()=>{if(mode){model?.setE(pull.value/100);label();return}const v=pull.value/100;if(sel)pick(null);if(want.tilt<1&&v>.05){want.tilt=54;want.spin=lean()}setE(v)};
 boom.onclick=()=>{if(mode){model?.setE(model.E>.5?0:1);label();return}if(sel)pick(null);setE(E>.5?0:1,true)};
 $('#spin').onclick=e=>{spinning=!spinning;e.currentTarget.setAttribute('aria-pressed',spinning);model?.spin(spinning);go()};
-$('#reset').onclick=()=>{if(mode){spinning=false;$('#spin').setAttribute('aria-pressed',false);model?.spin(false);model?.reset();pieceList();label();return}spinning=false;$('#spin').setAttribute('aria-pressed',false);if(sel)pick(null);cam.spin%=360;setE(E,true)};
-addEventListener('keydown',e=>{if(mode){if(e.key==='Escape'){model?.pick(-1);pieceList()}return}if(e.key==='Escape'&&sel)pick(null);if(/INPUT|BUTTON|PRE/.test(e.target.tagName))return;const k={ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,6],ArrowDown:[0,-6]}[e.key];if(k){want.spin+=k[0];want.tilt=clamp(want.tilt+k[1],0,82);go()}});
+$('#reset').onclick=()=>{if(mode){spinning=false;$('#spin').setAttribute('aria-pressed',false);model?.spin(false);model?.reset();model?.list?model.list():pieceList();label();return}spinning=false;$('#spin').setAttribute('aria-pressed',false);if(sel)pick(null);cam.spin%=360;setE(E,true)};
+addEventListener('keydown',e=>{if(mode){if(e.key==='Escape'){model?.pick(-1);model?.list?model.list():pieceList()}return}if(e.key==='Escape'&&sel)pick(null);if(/INPUT|BUTTON|PRE/.test(e.target.tagName))return;const k={ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,6],ArrowDown:[0,-6]}[e.key];if(k){want.spin+=k[0];want.tilt=clamp(want.tilt+k[1],0,82);go()}});
 const ro=new ResizeObserver(go);ro.observe(stage);
 
 
@@ -419,7 +447,7 @@ function wait(on, shot) {
   waiting = on; waitBox.hidden = !on; stage.classList.toggle('waiting', on); clearInterval(creep);
   if (on) { done = 2; goal = 8; $('#shot').hidden = true; $('#shot').removeAttribute('src'); $('#fill').style.transform = 'scaleX(.02)'; creep = setInterval(() => { done += (goal - done) * .03; $('#fill').style.transform = `scaleX(${done / 100})`; }, 250); }
 }
-const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '5'; const old = sites; sites = (await r.json()).filter(s => !gone.has(s.id)); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
+const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '6'; const old = sites; sites = (await r.json()).filter(s => !gone.has(s.id)); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
 let stale = false;
 const OLD = 'An older copy of the server is still running. Close every black window, then double-click start.bat once.';
 /* A site that is one big 3D scene: its flat picture says little, so go straight to the objects */
