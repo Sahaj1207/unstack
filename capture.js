@@ -143,6 +143,17 @@ async function once(url, dir, say, follow) {
     }
     if (c3?.scenes) console.log(`3D scene: ${c3.meshes} objects after waiting.`), report();
     say('Finding the parts');
+    /* From here on the page must not change: the parts are measured once, then photographed several times.
+       Animations jump to their end, pictures appear at once, and the page's own scripts are switched off.
+       (A 3D scene still needs its scripts until it has been copied.) */
+    const cdp = await ctx.newCDPSession(page).catch(() => null);
+    const still = () => cdp?.send('Emulation.setScriptExecutionDisabled', { value: true }).catch(() => {});
+    await page.evaluate(async () => {
+      for (const a of document.getAnimations()) try { a.effect?.getComputedTiming().endTime === Infinity ? a.pause() : a.finish(); } catch { }
+      for (const i of document.images) i.decoding = 'sync';
+      await Promise.race([Promise.allSettled([...document.images].filter(i => i.complete && i.naturalWidth).map(i => i.decode())), new Promise(r => setTimeout(r, 5000))]);
+    }).catch(() => {});
+    if (!c3?.meshes) await still();
     const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
     if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
     if (!data.parts.length) throw new Friendly('I couldn’t find any parts on that page. It may need a sign-in.');
@@ -183,6 +194,7 @@ async function once(url, dir, say, follow) {
       for (let i = setTimeout(() => { }, 0); i > 0; i--) { clearTimeout(i); clearInterval(i); } // nothing may move between photos
       document.querySelectorAll('video').forEach(v => v.pause());
     }).catch(() => {});
+    await still();
     await page.waitForTimeout(300);
     stop();
     /* Very tall pages are photographed at normal size: at 1.5x they pass the browser's picture limit */
@@ -193,9 +205,11 @@ async function once(url, dir, say, follow) {
     let shot = 0; const shots = 3 + !!data.over + !!data.under;
     const shoot = async (name, hide) => {
       say(`Photographing layer ${++shot} of ${shots}`);
-      const tag = await page.addStyleTag({ content: hide.map(s => `${s},${s} *{visibility:hidden!important}`).join('') || '/**/' });
+      await page.evaluate(css => {
+        let t = document.getElementById('td-hide'); if (!t) { t = document.createElement('style'); t.id = 'td-hide'; document.documentElement.append(t); }
+        t.textContent = css; void document.documentElement.offsetHeight;
+      }, hide.map(s => `${s},${s} *{visibility:hidden!important}`).join(''));
       for (let i = 0; i < tiles; i++) await page.screenshot({ path: path.join(dir, `${name}-${i}.jpg`), type: 'jpeg', quality: 86, fullPage: true, clip: { x: 0, y: i * TILE, width: WIDTH, height: Math.min(TILE, data.height - i * TILE) }, animations: 'disabled', scale: sharp ? 'device' : 'css', timeout: 60000 });
-      await tag.evaluate(t => t.remove());
     };
     await shoot('0', ['[data-td="1"]', '[data-td="2"]', '[data-td-over]']);
     if (data.over) await shoot('over', ['[data-td="1"]', '[data-td="2"]']);

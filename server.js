@@ -83,7 +83,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== 'GET') return res.writeHead(405).end();
     if (p === '/api/sites') return await gallery(res);
     const shot = p.match(/^\/data\/([a-f0-9]{16}|sample)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg)$/);
-    const file = shot ? path.join(DATA, shot[1], shot[2]) : VENDOR[p] ? path.join(root, 'node_modules', VENDOR[p]) : { '/': 'index.html', '/app.js': 'app.js', '/model.js': 'model.js', '/style.css': 'style.css' }[p] && path.join(root, 'public', p === '/' ? 'index.html' : p.slice(1));
+    const file = shot ? path.join(DATA, shot[1], shot[2]) : VENDOR[p] ? path.join(root, 'node_modules', VENDOR[p]) : { '/': 'index.html', '/app.js': 'app.js', '/model.js': 'model.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg', '/preview.jpg': 'preview.jpg' }[p] && path.join(root, 'public', p === '/' ? 'index.html' : p.slice(1));
     if (!file || !(await stat(file).catch(() => null))) return res.writeHead(404).end('Not found');
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(await readFile(file));
   } catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500); res.end(); }
