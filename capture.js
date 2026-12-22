@@ -8,7 +8,8 @@ import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5;
 let browser;
 const launch = async () => {
-  if (browser?.isConnected()) return browser;
+  /* Online every capture gets its own browser: one left over from an earlier visit may be half closed */
+  if (!ONLINE && browser?.isConnected()) return browser;
   const proxy = process.env.HTTPS_PROXY;
   const args = ['--enable-unsafe-swiftshader', ...(ONLINE ? ['--disable-dev-shm-usage', '--renderer-process-limit=2', '--js-flags=--max-old-space-size=192', '--disk-cache-size=1', '--mute-audio'] : [])];
   /* On Vercel: a small Chromium made for serverless functions */
@@ -22,12 +23,29 @@ const launch = async () => {
 };
 export class Friendly extends Error {}
 
+/* Adverts and visitor counters. Online they are skipped: news sites load dozens, and the free server runs out of memory */
+const ADS = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com|google-analytics\.com|googletagmanager\.com|googletagservices\.com|imasdk\.googleapis\.com|amazon-adsystem\.com|taboola\.com|outbrain\.com|criteo\.(com|net)|pubmatic\.com|rubiconproject\.com|adnxs\.com|openx\.net|smartadserver\.com|scorecardresearch\.com|chartbeat\.(com|net)|hotjar\.com|clarity\.ms|connect\.facebook\.net|moatads\.com|3lift\.com|casalemedia\.com|media\.net|izooto\.com|colombiaonline\.com|vdo\.ai|teads\.tv|mgid\.com|adsafeprotected\.com)$/;
+const skip = r => { if (!ONLINE) return false; if (r.resourceType() === 'media') return true; try { return ADS.test(new URL(r.url()).hostname); } catch { return false; } };
+
+class Moved extends Error { constructor(to) { super('moved'); this.to = to; } }
 export async function capture(url, dir, say = () => {}) {
+  try { return await once(url, dir, say, true); }
+  catch (e) { if (e instanceof Moved) return once(e.to, dir, say, false); throw e; } // an empty first page that sends visitors on
+}
+
+async function once(url, dir, say, follow) {
   const b = await launch();
-  const ctx = await b.newContext({ viewport: { width: WIDTH, height: 860 }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false });
+  const ctx = await b.newContext({ viewport: { width: WIDTH, height: 860 }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false }).catch(async e => { await shut(b); throw e; });
   try {
     /* Every request the page makes is checked too, not only the first address */
-    await ctx.route('**/*', async r => (await allowed(r.request().url())) ? r.continue().catch(() => {}) : r.abort().catch(() => {}));
+    let settled = false, page, wanted = null;
+    await ctx.route('**/*', async r => {
+      const q = r.request();
+      /* Once the work starts the page must stay put: no refreshing itself or moving to another address */
+      if (settled && q.isNavigationRequest() && q.frame() === page?.mainFrame()) { wanted = q.url(); return r.abort('aborted').catch(() => {}); }
+      if (skip(q)) return r.abort('blockedbyclient').catch(() => {});
+      return (await allowed(q.url())) ? r.continue().catch(() => {}) : r.abort().catch(() => {});
+    });
     /* Live connections go through the same address check as everything else */
     await ctx.routeWebSocket('**/*', async ws => { if (await allowed(ws.url().replace(/^ws/, 'http'))) ws.connectToServer(); else ws.close(); });
     await ctx.addInitScript(hook);
@@ -35,7 +53,7 @@ export async function capture(url, dir, say = () => {}) {
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (type, o) { this.__td = type; return get.call(this, type, /webgl/.test(type) ? { ...o, preserveDrawingBuffer: true } : o); };
     });
-    const page = await ctx.newPage();
+    page = await ctx.newPage();
     /* Backstop for computers where names couldn't be looked up: check where the browser really connected */
     /* If even the main page arrives from a private address, the whole connection runs through a VPN, proxy or
        antivirus on this computer, so addresses can't be judged. Only a page that arrives directly can be caught straying. */
@@ -60,13 +78,20 @@ export async function capture(url, dir, say = () => {}) {
     const net = { open: new Map(), last: Date.now() };
     page.on('request', q => { net.open.set(q, Date.now()); net.last = Date.now(); });
     for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, q => { net.open.delete(q); net.last = Date.now(); });
+    let landed = null; page.on('response', q => { if (q.request().isNavigationRequest() && q.request().frame() === page.mainFrame() && !(q.status() >= 300 && q.status() < 400)) landed = q; });
     say('Opening the site');
     let res;
     try { res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
     catch (e) { throw new Friendly(/Timeout/.test(e.message) ? 'That site took too long to answer.' : 'I couldn’t open that address. Check the link and try again.'); }
     await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
     stop();
-    const title = await page.title();
+    /* Some sites open one page and then jump to another (a language or mobile version). Follow until it stops moving. */
+    let title = '';
+    for (let i = 0; ; i++) {
+      try { await page.waitForLoadState('domcontentloaded', { timeout: 15000 }); await page.waitForTimeout(400); title = await page.title(); await page.evaluate(() => document.body?.childElementCount); settled = true; await page.evaluate(() => 0); break; }
+      catch (e) { settled = false; if (i >= 4 || !/context was destroyed|navigat|Timeout/i.test(e.message)) throw e; await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); }
+    }
+    res = landed || res; stop();
     if (/just a moment|attention required|access denied|are you a robot|verify you are human/i.test(title) || [401, 403, 429, 503].includes(res?.status())) throw new Friendly('That site doesn’t allow automated visits, so it can’t be taken apart here.');
     if (res && res.status() >= 400) throw new Friendly(`That page answered with an error (${res.status()}).`);
 
@@ -109,6 +134,7 @@ export async function capture(url, dir, say = () => {}) {
     if (c3?.scenes) console.log(`3D scene: ${c3.meshes} objects after waiting.`), report();
     say('Finding the parts');
     const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
+    if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
     if (!data.parts.length) throw new Friendly('I couldn’t find any parts on that page. It may need a sign-in.');
 
     await mkdir(dir, { recursive: true });
@@ -170,6 +196,7 @@ export async function capture(url, dir, say = () => {}) {
     Object.assign(data, { url, tile: TILE, tiles, scale: sharp ? SCALE : 1, cut: data.full > MAX_H + 40, made: Date.now() });
     await writeFile(path.join(dir, 'site.json'), JSON.stringify(data));
     return data;
-  } finally { await ctx.close().catch(() => {}); if (ONLINE) { await browser?.close().catch(() => {}); browser = null; } }
+  } finally { if (!ONLINE) await ctx.close().catch(() => {}); if (ONLINE) await shut(b); }
 }
-export const closeBrowser = () => browser?.close();
+const shut = async b => { if (b === browser) browser = null; if (b) await Promise.race([b.close().catch(() => {}), new Promise(r => setTimeout(r, 6000))]); };
+export const closeBrowser = () => shut(browser);

@@ -197,7 +197,7 @@ const all3d = () => site.model?.objects > 3 && parts.filter(p => !p.depth).lengt
 async function go2(id) { if (mode) leaveModel(); try { await open(id); say(''); history.replaceState(null, '', '#' + id); if (all3d()) await enterModel(); } catch { say('That site could not be shown. Paste its link again.', true); } }
 $('#go').onsubmit = e => { e.preventDefault(); const url = $('#url').value.trim(); url ? take(url) : $('#url').focus(); };
 async function take(url, fresh = false) {
-  const b = $('#go button'); if (b.disabled) return; await refresh().catch(() => { }); if (stale) return say(OLD, true); if (mode) leaveModel();
+  const b = $('#go button'); if (b.disabled) return; b.disabled = true; await refresh().catch(() => { }); if (stale) { b.disabled = false; return say(OLD, true); } if (mode) leaveModel();
   b.disabled = true; stage.classList.add('busy'); if (sel) pick(null); setE(0, true); say('Starting');
   try {
     const res = await fetch('/api/teardown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, fresh }) });
@@ -210,7 +210,7 @@ async function take(url, fresh = false) {
       sites = sites.filter(s => s.id !== id);
     }
     if (id) { await refresh(); await go2(id); if (tell) say(tell); } else say(err || 'The connection dropped. Try again.', true);
-  } catch { say('The server isn’t answering. Is it still running?', true); }
+  } catch { say(/^(localhost|127\.)/.test(location.hostname) ? 'The server isn’t answering. Is it still running?' : 'The connection dropped before that site was finished. Try again. If it keeps happening, the site may be too heavy for the free server.', true); }
   b.disabled = false; stage.classList.remove('busy');
 }
 await refresh();
