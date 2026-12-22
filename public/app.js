@@ -9,7 +9,32 @@ let parts = [], site = null, siteId = '', sites = [], veil, mode = null;
 const div=(c,p,css='')=>{const d=document.createElement('div');d.className=c;d.style.cssText=css;p.append(d);return d};
 /* On the hosted version nothing is stored for good: a captured site is sent back and lives in this tab */
 const mine = new Map();
-const urlOf = (id, name) => mine.has(id) ? mine.get(id)[name] : `/data/${id}/${name}`;
+const early = new Map(); // example files fetched ahead of time
+const urlOf = (id, name) => (mine.get(id) || early.get(id))?.[name] || `/data/${id}/${name}`;
+/* Sites already opened stay in memory, so going back to one is instant. Only the last few, to be kind to phones. */
+const loaded = new Map();
+function ready(id) {
+  let r = loaded.get(id);
+  if (r) loaded.delete(id); // put back below as the newest
+  else {
+    r = (async () => {
+      const data = await (await fetch(urlOf(id, 'site.json'))).json(), v = mine.has(id) || early.has(id) ? '' : '?' + data.made;
+      return { data, layers: await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data))) };
+    })();
+    r.catch(() => loaded.delete(id));
+  }
+  loaded.set(id, r); if (loaded.size > 5) loaded.delete(loaded.keys().next().value); return r;
+}
+/* Once the first page is on screen, quietly get the other examples and the 3D viewer */
+async function getAhead() {
+  if (navigator.connection?.saveData) return;
+  for (const [id] of EXAMPLES) {
+    if (loaded.has(id)) continue;
+    await ready(id).catch(() => { });
+    if (id === 'probe') { const files = {}; await Promise.all(['scene.json', 'scene.bin'].map(async n => { files[n] = URL.createObjectURL(await (await fetch(`/data/probe/${n}`)).blob()); })); early.set(id, files); }
+  }
+  await import('/model.js');
+}
 /* A layer is one picture (older captures) or a stack of tiles */
 const layer = async (id, name, v, d) => d.tiles ? { h: d.tile, imgs: await Promise.all(Array.from({ length: d.tiles }, (_, i) => photo(urlOf(id, `${name}-${i}.jpg`) + v))) } : { h: Infinity, imgs: [await photo(urlOf(id, `${name}.jpg`) + v)] };
 function paint(c, l, p, s) {
@@ -45,8 +70,7 @@ function softShadow(cls, w, h, radius, blur, ink) {
 }
 async function open(id, burst = true) {
   const my = ++turn;
-  const data = await (await fetch(urlOf(id, 'site.json'))).json(), v = mine.has(id) ? '' : '?' + data.made;
-  const [l0, l1, l2, over, under] = await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data)));
+  const { data, layers: [l0, l1, l2, over, under] } = await ready(id);
   if (my !== turn) return false;
   scene.replaceChildren(); roomColour(l2, data.width, data.height); site = data; siteId = id; sel = hot = null;
   if (!sites.some(s => s.id === id)) sites.push({ id, title: new URL(data.url).hostname.replace(/^www\./, ''), parts: data.parts.length });
@@ -69,7 +93,7 @@ async function open(id, burst = true) {
   });
   veil = div('', scene); veil.id = 'veil';
   want.tilt = want.spin = cam.tilt = cam.spin = 0; want.zoom = 1; want.px = want.py = 0; plan(); setE(0); targets(); for (const p of parts) { p.x = p.tx; p.y = p.ty; } Object.assign(cam, fit()); list();
-  if (burst) setTimeout(() => { if (my === turn && E === 0 && !mode) setE(1, true); }, calm ? 0 : 800);
+  if (burst) setTimeout(() => { if (my === turn && E === 0 && !mode) setE(1, true); }, calm ? 0 : my > 1 ? 250 : 800);
   return true;
 }
 
@@ -137,12 +161,12 @@ const EXAMPLES = [['sample', 'Kite shop'], ['unstack', 'Unstack itself'], ['prob
 let gone = new Set(); try { gone = new Set(JSON.parse(localStorage.getItem('unstack-hidden') || '[]')); } catch { }
 const keepGone = () => { try { localStorage.setItem('unstack-hidden', JSON.stringify([...gone].slice(-300))); } catch { } };
 function forget(ids) {
-  for (const id of ids) { if (mine.has(id)) { for (const u of Object.values(mine.get(id))) URL.revokeObjectURL(u); mine.delete(id); } else gone.add(id); }
+  for (const id of ids) { loaded.delete(id); if (mine.has(id)) { for (const u of Object.values(mine.get(id))) URL.revokeObjectURL(u); mine.delete(id); } else gone.add(id); }
   keepGone(); sites = sites.filter(s => !ids.includes(s.id));
   if (ids.includes(siteId)) go2('sample'); else if (!sel && !mode) list();
 }
 function shelf() {
-  const chip = (id, title) => { const b = el('button', { textContent: title }); if (id === siteId) b.setAttribute('aria-current', 'true'); b.onclick = () => go2(id, true); return b; };
+  const chip = (id, title) => { const b = el('button', { textContent: title }); if (id === siteId) b.setAttribute('aria-current', 'true'); b.onclick = () => { side.querySelectorAll('[aria-current]').forEach(x => x.removeAttribute('aria-current')); b.setAttribute('aria-current', 'true'); go2(id, true); }; return b; };
   const own = sites.filter(s => !isExample(s.id)), out = [el('h3', { textContent: 'Examples' }), el('div', { className: 'examples' }, ...EXAMPLES.map(e => { const b = chip(...e); b.prepend(el('img', { src: `/data/${e[0]}/thumb.jpg`, alt: '', width: 104, height: 70 })); return b; }))];
   if (own.length) {
     const all = el('button', { className: 'clear', textContent: 'Clear all' }); all.onclick = () => forget(own.map(s => s.id));
@@ -225,7 +249,7 @@ function hover3d(i, e) {
 }
 let seek = '';
 const groupName = g => model.meta.groupNames?.[g] || model.group(g).map(p => p.name).find(Boolean) || 'This group';
-const burstSoon = () => setTimeout(() => { if (model && model.E === 0) { model.setE(1); label(); } }, calm ? 0 : 600);
+const burstSoon = () => setTimeout(() => { if (model && model.E === 0) { model.setE(1); label(); } }, calm ? 0 : 300);
 function isolate(g) { seek = ''; model.isolate(g); pieceList(); label(); burstSoon(); }
 function pieceList() {
   const back = el('button', { id: 'back', textContent: model.only === null ? 'Back to the page' : 'Back to the whole scene' }); back.onclick = model.only === null ? leaveModel : () => isolate(null);
@@ -324,7 +348,7 @@ async function take(url, fresh = false) {
       mine.set(id, Object.fromEntries(Object.entries(got).map(([n, bits]) => [n, URL.createObjectURL(new Blob(bits.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0))), { type: type[n.split('.').pop()] }))])));
       sites = sites.filter(s => s.id !== id);
     }
-    wait(false); if (id) { if (gone.delete(id)) keepGone(); await refresh(); await go2(id); if (tell) say(tell); } else say(err || 'The connection dropped. Try again.', true);
+    wait(false); if (id) { loaded.delete(id); if (gone.delete(id)) keepGone(); await refresh(); await go2(id); if (tell) say(tell); } else say(err || 'The connection dropped. Try again.', true);
   } catch { wait(false); say(/^(localhost|127\.)/.test(location.hostname) ? 'The server isn’t answering. Is it still running?' : 'The connection dropped before that site was finished. Try again. If it keeps happening, the site may be too heavy for the free server.', true); }
   wait(false); b.disabled = false; stage.classList.remove('busy');
 }
@@ -334,4 +358,5 @@ await go2(EXAMPLES.find(e => e[0] === location.hash.slice(1))?.[0] || sites.find
 if (stale) say(OLD, true);
 /* A shared or reloaded link remembers which site it was about */
 else if (linked) { $('#url').value = linked; say('Press Take apart to open this site.'); }
+setTimeout(() => getAhead().catch(() => { }), 1500);
 window.teardown = { get parts() { return parts; }, pick, cam, enterModel, leaveModel, get model() { return model; } };
