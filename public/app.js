@@ -155,7 +155,14 @@ function setE(v,view){E=v;label();if(view){want.zoom=1;want.px=want.py=0;want.ti
 
 /* ---------- Side panel. Everything from a site is written as text, never as markup. ---------- */
 let tab = 'React';
-async function copy(b, text) { const was = b.dataset.t ??= b.textContent; try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; } setTimeout(() => b.textContent = was, 1500); }
+async function copy(b, text) {
+  const was = b.dataset.t ??= b.textContent; let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    /* Older way, for browsers that block the first one */
+    const t = el('textarea', { value: text }); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.append(t); t.select(); try { ok = document.execCommand('copy'); } catch { } t.remove();
+  }
+  b.textContent = ok ? 'Copied' : 'Not copied'; clearTimeout(b.wait); b.wait = setTimeout(() => { if (/copied/i.test(b.textContent)) b.textContent = was; }, 2200); return ok;
+}
 const EXAMPLES = [['sample', 'Kite shop'], ['unstack', 'Unstack itself'], ['probe', '3D space probe']], isExample = id => EXAMPLES.some(e => e[0] === id);
 /* Sites taken off the list. On your own computer the captures stay in the data folder; online they are gone. */
 let gone = new Set(); try { gone = new Set(JSON.parse(localStorage.getItem('unstack-hidden') || '[]')); } catch { }
@@ -209,12 +216,16 @@ function detail(p) {
   const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' ? burst3d() : []), dl, sw];
   if (!c || c.big) out.push(el('p', { className: 'miss', textContent: c?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : /3D|Canvas/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
   else {
-    const pre = el('pre', { tabIndex: 0 }), tabs = ['React', 'CSS', 'HTML'].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
-    const show = () => { paintCode(pre, c[tab]); tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); }; show();
-    const cc = el('button', { className: 'go', textContent: 'Copy code' }), cp = el('button', { textContent: 'Copy AI prompt' });
-    cc.onclick = () => copy(cc, c[tab]);
-    cp.onclick = () => copy(cp, `Turn this ${p.name.toLowerCase()} into a clean, reusable React component.\n- Make the text, links and images props.\n- Make it responsive down to 360px and keyboard accessible.\n- Use my own brand colours and wording: ask me for them first.\n- Keep the layout, spacing and hierarchy.\n\nHTML:\n${c.HTML}\n\nCSS:\n${c.CSS}`);
-    out.push(el('div', { className: 'row' }, ...tabs), el('div', { className: 'row' }, cc, cp), pre);
+    const ask = `Turn this ${p.name.toLowerCase()} into a clean, reusable React component.\n- Make the text, links and images props.\n- Make it responsive down to 360px and keyboard accessible.\n- Use my own brand colours and wording: ask me for them first.\n- Keep the layout, spacing and hierarchy.\n\nHTML:\n${c.HTML}\n\nCSS:\n${c.CSS}`;
+    const text = () => tab === 'AI prompt' ? ask : c[tab], pre = el('pre', { tabIndex: 0 }), hint = el('p', { className: 'miss hint' }), cc = el('button', { className: 'go' });
+    const tabs = ['React', 'CSS', 'HTML', 'AI prompt'].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
+    const show = () => {
+      const ai = tab === 'AI prompt'; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); pre.classList.toggle('words', ai);
+      ai ? pre.textContent = ask : paintCode(pre, c[tab]); pre.scrollTop = 0; cc.textContent = ai ? 'Copy prompt' : 'Copy code'; delete cc.dataset.t;
+      hint.textContent = ai ? 'Paste this into Claude or ChatGPT, and it will write a finished version of this part for you.' : 'Placeholder words and pictures are used, so you can add your own.';
+    }; show();
+    cc.onclick = async () => { const ok = await copy(cc, text()); if (ok) hint.textContent = tab === 'AI prompt' ? 'Copied. Now paste it into Claude or ChatGPT.' : 'Copied. Paste it into your project.'; else { getSelection().selectAllChildren(pre); hint.textContent = 'Your browser blocked copying. The text is selected for you: press Ctrl+C, or Cmd+C on a Mac.'; } };
+    out.push(el('div', { className: 'row' }, ...tabs), hint, el('div', { className: 'row' }, cc), pre);
   }
   side.replaceChildren(...out); side.scrollTop = 0;
 }
