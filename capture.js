@@ -267,10 +267,14 @@ async function once(url, dir, say, follow, run = {}) {
 const shut = async b => {
   if (b === browser) browser = null; if (!b) return;
   const closed = await Promise.race([b.close().then(() => true, () => true), new Promise(r => setTimeout(r, 6000, false))]);
-  /* A jammed browser ignores being closed and keeps the processor busy. Online only one runs at a time, so end what is left of it. */
-  if (!closed && ONLINE) for (const pid of (await readdir('/proc').catch(() => [])).filter(p => /^\d+$/.test(p) && +p !== process.pid)) {
-    const line = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
-    if (/chrom/i.test(line.split('\0')[0])) try { process.kill(+pid, 'SIGKILL'); } catch { }
+  /* A jammed browser ignores being closed and keeps the processor busy. End it, and only it: a browser that this program started. */
+  if (!closed && ONLINE) for (const pid of (await readdir('/proc').catch(() => [])).filter(p => /^\d+$/.test(p))) {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => ''), [, name, rest] = stat.match(/\((.*)\) (.*)/s) || [];
+    if (!/chrom|headless/i.test(name || '')) continue;
+    const [, parent, group] = rest.split(' ').map(Number);
+    if (parent !== process.pid) continue;
+    console.log(`Ending a jammed browser (${name}).`);
+    try { process.kill(group === +pid ? -pid : +pid, 'SIGKILL'); } catch { }
   }
 };
 export const closeBrowser = () => shut(browser);
