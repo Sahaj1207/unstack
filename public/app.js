@@ -1,0 +1,219 @@
+/* The stage: turns a captured site (site.json plus one photo per layer) into slabs you can pull apart. */
+const $ = s => document.querySelector(s), stage = $('#stage'), scene = $('#scene'), side = $('#side'), tip = $('#tip'), pull = $('#pull'), boom = $('#boom'), note = $('#note');
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+let parts = [], site = null, siteId = '', sites = [], veil, mode = null;
+
+/* ---------- Building the slabs ---------- */
+const div=(c,p,css='')=>{const d=document.createElement('div');d.className=c;d.style.cssText=css;p.append(d);return d};
+/* On the hosted version nothing is stored: a captured site is sent back once and lives in this tab */
+const mine = new Map();
+const urlOf = (id, name) => mine.has(id) ? mine.get(id)[name] : `/data/${id}/${name}`;
+/* A layer is one picture (older captures) or a stack of tiles */
+const layer = async (id, name, v, d) => d.tiles ? { h: d.tile, imgs: await Promise.all(Array.from({ length: d.tiles }, (_, i) => photo(urlOf(id, `${name}-${i}.jpg`) + v))) } : { h: Infinity, imgs: [await photo(urlOf(id, `${name}.jpg`) + v)] };
+function paint(c, l, p, s) {
+  const g = c.getContext('2d');
+  l.imgs.forEach((img, i) => { const top = i ? i * l.h : 0, a = Math.max(p.y, top), b = Math.min(p.y + p.h, top + l.h); if (b > a) g.drawImage(img, p.x * s, (a - top) * s, p.w * s, (b - a) * s, 0, Math.round((a - p.y) * s), c.width, Math.ceil((b - a) * s)); });
+}
+const photo = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+function edgeColour(c) { try { const d = c.getContext('2d').getImageData(c.width >> 1, c.height - 2, 1, 1).data; return `rgb(${[0, 1, 2].map(k => Math.round(d[k] * .78)).join(',')})`; } catch { return '#888'; } }
+async function open(id, burst = true) {
+  const data = await (await fetch(urlOf(id, 'site.json'))).json(), v = mine.has(id) ? '' : '?' + data.made;
+  const [l0, l1, l2, over, under] = await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data)));
+  scene.replaceChildren(); site = data; siteId = id; sel = hot = null;
+  if (!sites.some(s => s.id === id)) sites.push({ id, title: new URL(data.url).hostname.replace(/^www\./, ''), parts: data.parts.length });
+  parts = data.parts.map((d, i) => ({ ...d, y0: d.y, i, kids: [], cx: d.x + d.w / 2 - data.width / 2, cy: d.y + d.h / 2 - data.height / 2 }));
+  for (const p of parts) { p.parent = p.parent < 0 ? null : parts[p.parent]; p.parent?.kids.push(p); }
+  parts.forEach((p, i) => {
+    if (!p.depth) { p.shadow = div('shadow', scene, `width:${p.w}px;height:${p.h}px`); p.tag = div('tag', scene); p.tag.textContent = p.title || p.name; if (p.title) p.tag.classList.add('long'); }
+    const n = p.node = div('part', scene, `width:${p.w}px;height:${p.h}px`), src = p.over ? over : p.under ? under : [l0, l1, l2][p.depth], s = data.scale; n.dataset.i = i;
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(p.w * s)); c.height = Math.max(1, Math.round(p.h * s));
+    paint(c, src, p, s);
+    const round = p.filled || /Picture|Button|Card/.test(p.name) ? p.radius : '4px', side = edgeColour(c);
+    for (let k = 1, t = p.depth ? 1 : 3; k <= t; k++) div('edge', n, `background:${side};border-radius:${round};transform:translateZ(${-k * 5}px)`);
+    const f = div('face', n, `border-radius:${round};overflow:hidden`); f.append(c);
+    div('ring', n, 'transform:translateZ(1px)');
+    Object.assign(p, { x: p.cx, y: p.cy, z: 0, f: 0, k: 1, vx: 0, vy: 0, vz: 0, vf: 0, stiff: 150 - ((i * 37) % 60) });
+  });
+  veil = div('', scene); veil.id = 'veil';
+  want.tilt = want.spin = cam.tilt = cam.spin = 0; want.zoom = 1; plan(); setE(0); targets(); for (const p of parts) { p.x = p.tx; p.y = p.ty; } Object.assign(cam, fit()); list();
+  if (burst) setTimeout(() => { if (siteId === id && E === 0 && !mode) setE(1, true); }, calm ? 0 : 800);
+}
+
+/* ---------- Motion ---------- */
+const cam={tilt:0,spin:0,s:.3,ox:0,oy:0},want={tilt:0,spin:0,zoom:1};let E=0,sel=null,hot=null,spinning=false,raf=0,last=0;
+const LIFT=[0,150,280,390],rad=Math.PI/180,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const unview=(x,y,z)=>{const a=cam.tilt*rad,b=cam.spin*rad,y1=y*Math.cos(a)+z*Math.sin(a),z1=-y*Math.sin(a)+z*Math.cos(a);return[x*Math.cos(b)+y1*Math.sin(b),-x*Math.sin(b)+y1*Math.cos(b),z1]};
+/* Long pages are laid out in columns, like sheets on a table, so they stay big enough to read */
+let cols=1;
+function plan(){const tops=parts.filter(p=>!p.depth&&!p.side).sort((a,b)=>a.y0-b.y0),W=site.width,H=tops.reduce((n,p)=>n+p.h,0);
+  cols=H>W*3?Math.min(5,Math.max(2,Math.round(Math.sqrt(1.7*H/(W+300))))):1;
+  let c=0,y=0;const goal=H/cols,sum=[];for(const p of tops){if(c<cols-1&&y>0&&y+p.h/2>goal){c++;y=0}p.col=c;p.cy0=y+p.h/2;p.row=tops.filter(q=>q.col===c&&q!==p&&q.cy0<p.cy0).length;y+=p.h;sum[c]=y}
+  cols=c+1;const tall=Math.max(...sum);for(const p of tops)p.cy0-=tall/2}
+function targets(){if(!parts.length)return;const tops=parts.filter(p=>!p.depth&&!p.side).sort((a,b)=>a.y0-b.y0),W=site.width,most=Math.max(...tops.map(p=>p.row));
+  for(const p of parts){const d=Math.min(p.depth,3),e=clamp((E-d*.16)/.52,0,1),q=p.parent;
+    p.e=e;const up=q&&!p.kids.length&&!p.under?(q.kids.some(k=>k.kids.length)?250:Math.max(0,q.kids.length-1-q.kids.indexOf(p))*Math.min(34,170/q.kids.length)):0;p.tz=d*.8+(p.over?.5:0)+(LIFT[d]+up)*e;
+    if(p.side){const l=cols>1?-(cols-1)/2*(W+100+420*e):0;p.tx=p.cx+(p.cx<0?l-140*e:-l+140*e);p.ty=p.cy+(cols>1?(tops[0].cy0-tops[0].h/2)-(tops[0].cy-tops[0].h/2):0)}
+    else if(q){p.tx=q.tx+(p.cx-q.cx)*(1+.1*e);p.ty=q.ty+(p.cy-q.cy)*(1+.1*e)}
+    else if(cols>1){p.tx=p.cx+(p.col-(cols-1)/2)*(W+100+420*e);p.ty=p.cy0+(p.row-most/2)*95*e}
+    else{p.tx=p.cx;p.ty=p.cy+(tops.indexOf(p)-(tops.length-1)/2)*95*e}}}
+function fit(){const a=want.tilt*rad,b=want.spin*rad;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const p of parts)for(const sx of[-.5,.5])for(const sy of[-.5,.5]){const X=p.tx+sx*p.w-(!p.depth&&sx<0?330*p.e:0),Y=p.ty+sy*p.h,x=X*Math.cos(b)-Y*Math.sin(b),yy=X*Math.sin(b)+Y*Math.cos(b),y=yy*Math.cos(a)-p.tz*Math.sin(a);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  const W=stage.clientWidth,H=stage.clientHeight,top=$('#head').offsetHeight+30,bot=$('#bar').offsetHeight+34,s=Math.min((W-32)/(x1-x0),(H-top-bot)/(y1-y0))*.93*want.zoom;
+  return{s,ox:-(x0+x1)/2*s,oy:-(y0+y1)/2*s+(top-bot)/2}}
+function frame(t){raf=0;if(!parts.length)return;const dt=calm?1:Math.min((t-last)/1000||.016,.033);last=t;
+  if(spinning)want.spin+=dt*16;
+  targets();const g=fit(),m=calm?1:1-Math.exp(-dt*7);let busy=spinning;
+  for(const[k,v]of[['tilt',want.tilt],['spin',want.spin],['s',g.s],['ox',g.ox],['oy',g.oy]]){const d=v-cam[k];cam[k]+=d*m;if(Math.abs(d)>(k==='s'?.0004:.05))busy=true}
+  scene.style.transform=`translate3d(${cam.ox}px,${cam.oy}px,0) scale3d(${cam.s},${cam.s},${cam.s}) rotateX(${cam.tilt}deg) rotateZ(${cam.spin}deg)`;
+  const W=stage.clientWidth,H=stage.clientHeight,at=z=>unview(-cam.ox/cam.s,(-cam.oy)/cam.s,z/cam.s);
+  const inside=p=>{for(;p;p=p.parent)if(p===sel)return true;return false},big=q=>Math.min(W*.8/q.w,(H-230)/q.h,1.5)*.8;
+  for(const p of parts){const on=!!sel&&inside(p);if(on)p.lead=sel;const q=p.lead||p,K=big(q);let x=p.tx,y=p.ty,z=p.tz;if(on)[x,y,z]=unview((-cam.ox+(p.cx-q.cx)*K)/cam.s,(-cam.oy+(p.cy-q.cy)*K)/cam.s,(900+(p.depth-q.depth)*22)/cam.s);
+    if(calm){p.x=x;p.y=y;p.z=z;p.f=+on}else{const n=Math.ceil(dt/.009),h=dt/n,k=on?90:p.stiff,c=on?17:14;for(let i=0;i<n;i++)for(const[a,v,q]of[['x','vx',x],['y','vy',y],['z','vz',z],['f','vf',+on]]){p[v]+=((q-p[a])*k-p[v]*(a==='f'?20:c))*h;p[a]+=p[v]*h}
+      if(Math.abs(x-p.x)+Math.abs(y-p.y)+Math.abs(z-p.z)>.3||Math.abs(p.vx)+Math.abs(p.vy)+Math.abs(p.vz)>2||Math.abs(p.f-on)>.002)busy=true}
+    const f=clamp(p.f,0,1),k=1+(K/cam.s-1)*f;
+    p.node.style.transform=`translate3d(${p.x-p.w/2}px,${p.y-p.h/2}px,${p.z}px) rotateZ(${-cam.spin*f}deg) rotateX(${-cam.tilt*f}deg) scale3d(${k},${k},${k})`;
+    if(p.shadow){p.shadow.style.transform=`translate3d(${p.tx-p.w/2+40*p.e}px,${p.ty-p.h/2+40*p.e}px,-70px)`;p.shadow.style.opacity=p.e;p.tag.style.opacity=clamp(p.e*2-1,0,1);p.tag.style.transform=`translate3d(${p.tx-p.w/2-450}px,${p.ty-(p.title?48:31)}px,-14px)`}}
+  veil.style.display=sel?'block':'none';if(sel){const[x,y,z]=at(700);veil.style.transform=`translate3d(${x}px,${y}px,${z}px) rotateZ(${-cam.spin}deg) rotateX(${-cam.tilt}deg) scale(${1/cam.s})`}
+  if(busy)go()}
+const go=()=>{if(!raf)raf=requestAnimationFrame(frame)};
+const label=()=>{const v=mode?model?.E??0:E;boom.textContent=v>.5?'Put together':'Burst apart';pull.value=Math.round(v*100)};
+/* long pages lie across the stage so they stay big */
+const lean=()=>cols<2&&site.height/site.width>2.1&&stage.clientWidth>stage.clientHeight?-62:-34;
+function setE(v,view){E=v;pull.value=Math.round(v*100);label();if(view){want.zoom=1;want.tilt=v>.5?54:0;want.spin=v>.5?lean():0}go()}
+
+
+/* ---------- Side panel. Everything from a site is written as text, never as markup. ---------- */
+let tab = 'React';
+async function copy(b, text) { const was = b.dataset.t ??= b.textContent; try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; } setTimeout(() => b.textContent = was, 1500); }
+const again = () => { if (siteId === 'sample') return []; const b = el('button', { className: 'again', textContent: 'Capture again' }); b.onclick = () => { $('#url').value = site.url; take(site.url, true); }; return [b]; };
+function list() {
+  const chips = el('div', { className: 'sites' }, ...sites.map(s => { const b = el('button', { textContent: s.title }); if (s.id === siteId) b.setAttribute('aria-current', 'true'); b.onclick = () => go2(s.id); return b; }));
+  const tree = el('ul', { className: 'tree' }, ...parts.map(p => { const b = el('button', {}, el('em', { textContent: p.title || p.name }), el('span', { textContent: `${Math.round(p.w)} × ${Math.round(p.h)}` })); b.onclick = () => pick(p); b.onmouseenter = b.onfocus = () => glow(p); b.onmouseleave = b.onblur = () => glow(null); const li = el('li', { className: 'l' + p.depth }, b); li.style.paddingLeft = p.depth * 18 + 'px'; return li; }));
+  /* sections come first in the data; show each one with its own parts under it */
+  const order = []; const put = p => { order.push(p); p.kids.forEach(put); }; parts.filter(p => !p.parent).sort((a, b) => a.y0 - b.y0).forEach(put);
+  tree.replaceChildren(...order.map(p => tree.children[p.i]).map(n => n));
+  side.replaceChildren(el('h2', { textContent: `${parts.length} part${parts.length === 1 ? '' : 's'} found` }), el('p', { className: 'why', textContent: site.cut ? 'This page is extremely long, so only the first part of it is shown.' : 'Pick one here or on the stage.' }), ...burst3d(), chips, ...again(), tree); side.scrollTop = 0;
+}
+function detail(p) {
+  const c = p.code, back = el('button', { id: 'back', textContent: 'All parts' }); back.onclick = () => pick(null);
+  const dl = el('dl', {}, ...[...p.rows, ...(p.kids.length ? [['Inside', [...new Set(p.kids.map(k => k.name))].join(', ')]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
+  const sw = el('div', { className: 'sw' }, ...p.colours.map(h => { const i = el('i'), s = el('span', { textContent: h }), b = el('button', {}, i, s); i.style.background = h; b.setAttribute('aria-label', 'Copy ' + h); b.onclick = () => copy(s, h); return b; }));
+  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' ? burst3d() : []), dl, sw];
+  if (!c || c.big) out.push(el('p', { className: 'miss', textContent: c?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : /3D|Canvas/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
+  else {
+    const pre = el('pre', { tabIndex: 0 }), tabs = ['React', 'CSS', 'HTML'].map(t => { const b = el('button', { textContent: t }); b.onclick = () => { tab = t; show(); }; return b; });
+    const show = () => { pre.textContent = c[tab]; tabs.forEach(b => b.setAttribute('aria-pressed', b.textContent === tab)); }; show();
+    const cc = el('button', { className: 'go', textContent: 'Copy code' }), cp = el('button', { textContent: 'Copy AI prompt' });
+    cc.onclick = () => copy(cc, c[tab]);
+    cp.onclick = () => copy(cp, `Turn this ${p.name.toLowerCase()} into a clean, reusable React component.\n- Make the text, links and images props.\n- Make it responsive down to 360px and keyboard accessible.\n- Use my own brand colours and wording: ask me for them first.\n- Keep the layout, spacing and hierarchy.\n\nHTML:\n${c.HTML}\n\nCSS:\n${c.CSS}`);
+    out.push(el('div', { className: 'row' }, ...tabs), el('div', { className: 'row' }, cc, cp), pre);
+  }
+  side.replaceChildren(...out); side.scrollTop = 0;
+}
+function glow(p){if(hot===p)return;hot?.node.classList.remove('hi');hot=p;p?.node.classList.add('hi')}
+function pick(p){sel=p;glow(null);tip.style.display='none';p?detail(p):list();go()}
+
+/* ---------- The 3D burst ---------- */
+let model = null;
+const host = $('#model');
+function burst3d() {
+  if (!site.model) return [];
+  const b = el('button', { className: 'big3d' }, el('b', { textContent: 'Take the 3D scene apart' }), el('span', { textContent: `${site.model.objects} objects found in its Three.js scene` }));
+  b.onclick = enterModel; return [b];
+}
+const pieceName = p => p.name || `${p.shape && p.shape !== 'Buffer' ? p.shape : 'Object'} ${p.i + 1}`;
+async function enterModel() {
+  if (mode) return; mode = 'model'; if (sel) pick(null);
+  scene.style.display = 'none'; host.hidden = false; stage.classList.add('busy'); say('Loading the 3D scene…');
+  try {
+    model = await import('/model.js').then(m => m.openModel(host, n => urlOf(siteId, n), i => i >= 0 ? pieceDetail(i) : pieceList(), hover3d, (a, b) => say(`Loading the 3D scene… ${(a / 1e6).toFixed(1)}${b ? ' of ' + (b / 1e6).toFixed(1) : ''} MB`)));
+    say(''); seek = ''; pieceList(); burstSoon();
+  } catch (e) { console.error(e); say('The 3D scene could not be shown in this browser.', true); leaveModel(); }
+  stage.classList.remove('busy'); label();
+}
+function leaveModel() { model?.close(); model = null; mode = null; host.hidden = true; scene.style.display = ''; tip.style.display = 'none'; label(); list(); go(); }
+function hover3d(i, e) {
+  if (i < 0 || !model) { tip.style.display = 'none'; stage.style.cursor = ''; return; }
+  const p = model.pieces[i], r = stage.getBoundingClientRect(); stage.style.cursor = 'pointer';
+  tip.textContent = pieceName(p); tip.style.display = 'block';
+  tip.style.transform = `translate(${clamp(e.clientX - r.left + 14, 0, r.width - 160)}px,${e.clientY - r.top + 16}px)`;
+}
+let seek = '';
+const groupName = g => model.meta.groupNames?.[g] || model.group(g).map(p => p.name).find(Boolean) || 'This group';
+const burstSoon = () => setTimeout(() => { if (model && model.E === 0) { model.setE(1); label(); } }, calm ? 0 : 600);
+function isolate(g) { seek = ''; model.isolate(g); pieceList(); label(); burstSoon(); }
+function pieceList() {
+  const back = el('button', { id: 'back', textContent: model.only === null ? 'Back to the page' : 'Back to the whole scene' }); back.onclick = model.only === null ? leaveModel : () => isolate(null);
+  const ps = model.pieces.filter(p => p.shown), m = model.meta, tree = el('ul', { className: 'tree' });
+  const find = el('input', { id: 'find', type: 'search', placeholder: 'Find an object', value: seek }); find.setAttribute('aria-label', 'Find an object');
+  const fill = () => { const q = seek.trim().toLowerCase(), hits = ps.filter(p => !q || pieceName(p).toLowerCase().includes(q)); tree.replaceChildren(...hits.slice(0, 400).map(p => { const b = el('button', {}, el('em', { textContent: pieceName(p) }), el('span', { textContent: `${p.verts.toLocaleString()} points` })); b.onclick = () => { model.pick(p.i); pieceDetail(p.i); }; return el('li', {}, b); })); if (!hits.length) tree.append(el('li', { className: 'miss', textContent: 'No object has that name.' })); };
+  find.oninput = () => { seek = find.value; fill(); }; fill();
+  /* The groups with the most parts are the fun ones to open on their own */
+  const count = new Map(); if (model.only === null) for (const p of ps) if (!p.backdrop) count.set(p.group, (count.get(p.group) || 0) + 1);
+  const best = [...count].filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const chips = best.length && count.size > 1 ? [el('p', { className: 'why', textContent: 'Open one group on its own:' }), el('div', { className: 'sites' }, ...best.map(([g, n]) => { const b = el('button', { textContent: `${groupName(g)} (${n})` }); b.onclick = () => isolate(g); return b; }))] : [];
+  const left = (m.skipped || 0) + model.broken, tinted = ps.filter(p => p.guess).length;
+  const notes = [left ? `${left} object${left === 1 ? '' : 's'} couldn’t be copied.` : '', tinted > ps.length * .2 ? 'The site’s own colours couldn’t be read for some objects, so those have stand-in colours.' : ''].filter(Boolean).join(' ');
+  side.replaceChildren(back, el('h2', { textContent: `${ps.length} object${ps.length === 1 ? '' : 's'}` }), el('p', { className: 'why', textContent: 'Copied from the site’s Three.js scene. Drag to turn it, scroll to zoom, click an object to look closer. ' + notes }), ...chips, ...(ps.length > 12 ? [find] : []), tree); side.scrollTop = 0;
+}
+function pieceDetail(i) {
+  const p = model.pieces[i], back = el('button', { id: 'back', textContent: 'All objects' }); back.onclick = () => { model.pick(-1); pieceList(); };
+  const f = v => +v.toPrecision(3), mates = model.group(p.group).length;
+  const rows = [['Type', p.inst ? `${p.kind}, ${p.instances} copies` : p.kind], ['Shape', p.shape && p.shape !== 'Buffer' ? p.shape : 'Custom shape'], ['Material', [p.material.replace(/^Mesh|Node$/g, '')].filter(Boolean).join(', ') || 'Custom'], ['Points', p.verts.toLocaleString()], ['Triangles', p.tris.toLocaleString()], ['Size', `${f(p.dim.x)} × ${f(p.dim.y)} × ${f(p.dim.z)} scene units`], ['Texture', p.tex >= 0 ? 'Yes' : 'None found']];
+  const dl = el('dl', {}, ...rows.flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
+  const sw = el('div', { className: 'sw' }, ...[p.guess || p.tex >= 0 ? null : p.color, p.emissive].filter(Boolean).map(h => { const ic = el('i'), s = el('span', { textContent: h }), b = el('button', {}, ic, s); ic.style.background = h; b.onclick = () => copy(s, h); return b; }));
+  const grp = []; if (mates > 2 && model.only === null) { const b = el('button', { className: 'big3d' }, el('b', { textContent: 'Open only this group' }), el('span', { textContent: `${groupName(p.group)}, ${mates} objects` })); b.onclick = () => isolate(p.group); grp.push(b); }
+  side.replaceChildren(back, el('h2', { textContent: pieceName(p) }), el('p', { className: 'why', textContent: p.backdrop ? 'A backdrop, like a sky or a floor. It stays in place when the scene bursts.' : 'One object from the scene.' }), ...grp, dl, sw, el('p', { className: 'miss', textContent: 'The model belongs to the site’s creator, so it can be looked at here but not downloaded.' })); side.scrollTop = 0;
+}
+
+/* ---------- Hands ---------- */
+const ptr=new Map();let moved=0,down=null,pinch=0;
+const partAt=e=>{const n=e.target.closest?.('.part');return n?parts[n.dataset.i]:null};
+stage.addEventListener('pointerdown',e=>{if(mode||e.target.closest('#bar,#head form'))return;ptr.set(e.pointerId,e);moved=ptr.size>1?99:0;down=partAt(e);stage.setPointerCapture(e.pointerId);pinch=0});
+stage.addEventListener('pointermove',e=>{if(mode)return;const o=ptr.get(e.pointerId);
+  if(!o){const p=e.target.closest('#bar,#head form')||sel?null:partAt(e);glow(p);tip.style.display=p?'block':'none';if(p){tip.textContent=p.title||p.name;const r=stage.getBoundingClientRect();tip.style.transform=`translate(${clamp(e.clientX-r.left+14,0,r.width-130)}px,${e.clientY-r.top+16}px)`}return}
+  const dx=e.clientX-o.clientX,dy=e.clientY-o.clientY;ptr.set(e.pointerId,e);moved+=Math.abs(dx)+Math.abs(dy);
+  if(ptr.size===2){const[a,b]=[...ptr.values()],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinch)want.zoom=clamp(want.zoom*d/pinch,.5,5);pinch=d}
+  else if(moved>5&&!sel){want.spin-=dx*.35;want.tilt=clamp(want.tilt-dy*.3,0,82);tip.style.display='none'}go()});
+const up=e=>{if(!ptr.delete(e.pointerId))return;if(e.type==='pointerup'&&moved<=5){if(sel)down!==sel&&pick(null);else if(down)pick(down)}down=null;pinch=0};
+stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);stage.addEventListener('pointerleave',()=>{if(mode)return;glow(null);tip.style.display='none'});
+stage.addEventListener('wheel',e=>{if(mode)return;e.preventDefault();want.zoom=clamp(want.zoom*Math.exp(-e.deltaY*.0012),.5,5);go()},{passive:false});
+pull.oninput=()=>{if(mode){model?.setE(pull.value/100);label();return}const v=pull.value/100;if(sel)pick(null);if(want.tilt<1&&v>.05){want.tilt=54;want.spin=lean()}setE(v)};
+boom.onclick=()=>{if(mode){model?.setE(model.E>.5?0:1);label();return}if(sel)pick(null);setE(E>.5?0:1,true)};
+$('#spin').onclick=e=>{spinning=!spinning;e.currentTarget.setAttribute('aria-pressed',spinning);model?.spin(spinning);go()};
+$('#reset').onclick=()=>{if(mode){spinning=false;$('#spin').setAttribute('aria-pressed',false);model?.spin(false);model?.reset();pieceList();label();return}spinning=false;$('#spin').setAttribute('aria-pressed',false);if(sel)pick(null);cam.spin%=360;setE(E,true)};
+addEventListener('keydown',e=>{if(mode){if(e.key==='Escape'){model?.pick(-1);pieceList()}return}if(e.key==='Escape'&&sel)pick(null);if(/INPUT|BUTTON|PRE/.test(e.target.tagName))return;const k={ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,6],ArrowDown:[0,-6]}[e.key];if(k){want.spin+=k[0];want.tilt=clamp(want.tilt+k[1],0,82);go()}});
+const ro=new ResizeObserver(go);ro.observe(stage);
+
+
+/* ---------- Paste a link ---------- */
+const say = (t, bad) => { note.textContent = t; note.classList.toggle('bad', !!bad); };
+const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '5'; const old = sites; sites = await r.json(); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
+let stale = false;
+const OLD = 'An older copy of the server is still running. Close every black window, then double-click start.bat once.';
+/* A site that is one big 3D scene: its flat picture says little, so go straight to the objects */
+const all3d = () => site.model?.objects > 3 && parts.filter(p => !p.depth).length === 1 && parts[0].name === '3D scene';
+async function go2(id) { if (mode) leaveModel(); try { await open(id); say(''); history.replaceState(null, '', '#' + id); if (all3d()) await enterModel(); } catch { say('That site could not be shown. Paste its link again.', true); } }
+$('#go').onsubmit = e => { e.preventDefault(); const url = $('#url').value.trim(); url ? take(url) : $('#url').focus(); };
+async function take(url, fresh = false) {
+  const b = $('#go button'); if (b.disabled) return; await refresh().catch(() => { }); if (stale) return say(OLD, true); if (mode) leaveModel();
+  b.disabled = true; stage.classList.add('busy'); if (sel) pick(null); setE(0, true); say('Starting');
+  try {
+    const res = await fetch('/api/teardown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, fresh }) });
+    const rd = res.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '', id, err, tell = ''; const got = {};
+    for (;;) { const { value, done } = await rd.read(); if (done) break; buf += value; const lines = buf.split('\n'); buf = lines.pop(); for (const l of lines) { const m = JSON.parse(l); if (m.say) say(m.say + '…'); if (m.note) tell = m.note; if (m.error) err = m.error; if (m.file) (got[m.file] ??= []).push(m.data); if (m.id) id = m.id; } }
+    if (id && got['site.json']) {
+      for (const u of Object.values(mine.get(id) || {})) URL.revokeObjectURL(u);
+      const type = { json: 'application/json', jpg: 'image/jpeg', bin: 'application/octet-stream' };
+      mine.set(id, Object.fromEntries(Object.entries(got).map(([n, bits]) => [n, URL.createObjectURL(new Blob(bits.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0))), { type: type[n.split('.').pop()] }))])));
+      sites = sites.filter(s => s.id !== id);
+    }
+    if (id) { await refresh(); await go2(id); if (tell) say(tell); } else say(err || 'The connection dropped. Try again.', true);
+  } catch { say('The server isn’t answering. Is it still running?', true); }
+  b.disabled = false; stage.classList.remove('busy');
+}
+await refresh();
+await go2(sites.find(s => s.id === location.hash.slice(1))?.id || 'sample');
+if (stale) say(OLD, true);
+window.teardown = { get parts() { return parts; }, pick, cam, enterModel, leaveModel, get model() { return model; } };

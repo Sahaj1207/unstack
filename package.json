@@ -1,0 +1,18 @@
+{
+  "name": "website-teardown",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Paste a link, take the website apart in 3D, copy any part's code.",
+  "scripts": {
+    "postinstall": "playwright install chromium",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "playwright": "1.63.0",
+    "three": "0.188.0"
+  }
+}

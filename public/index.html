@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Website teardown</title>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head><body>
+<div id="app">
+  <main id="stage">
+    <div id="head">
+      <h1>Website teardown</h1>
+      <form id="go"><input id="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="Paste a website link" aria-label="Website link"><button>Take apart</button></form>
+      <p id="note" role="status"></p>
+    </div>
+    <div id="scene" aria-hidden="true"></div>
+    <div id="model" hidden></div>
+    <div id="tip"></div>
+    <div id="bar">
+      <button id="boom">Burst apart</button>
+      <input id="pull" type="range" min="0" max="100" value="0" aria-label="How far apart">
+      <button id="spin" aria-pressed="false">Spin</button>
+      <button id="reset">Reset</button>
+    </div>
+  </main>
+  <aside id="side" aria-live="polite"></aside>
+</div>
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
+<script type="module" src="/app.js"></script>
+</body></html>

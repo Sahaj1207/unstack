@@ -1,0 +1,53 @@
+# Website teardown
+
+Paste a link. The site is photographed layer by layer, bursts apart in 3D, and every part shows its fonts, colours, spacing and code.
+
+If the site draws a 3D scene with Three.js, the real scene is copied too. Press **Take the 3D scene apart** to burst it into its objects, spin it and click any object.
+
+No API key and no paid service.
+
+## Run it
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```
+npm install
+npm start
+```
+
+Then open http://localhost:4321. The first install also downloads a hidden Chromium browser, so it takes a few minutes.
+
+To take apart a site you are building on your own computer, allow local addresses:
+
+- Windows PowerShell: `$env:ALLOW_LOCAL=1; npm start`
+- Mac or Linux: `ALLOW_LOCAL=1 npm start`
+
+## How it works
+
+| File | Job |
+|---|---|
+| `server.js` | Serves the page, queues links one at a time, keeps results for a day in `data/` |
+| `api/` | The hosted version of the server, for Vercel |
+| `guard.js` | Refuses private and internal addresses |
+| `capture.js` | Opens the site in Chromium and photographs each layer |
+| `scene3d.js` | Listens for Three.js scenes, waits for them to finish loading, copies their objects |
+| `public/model.js` | The 3D burst viewer |
+| `inpage.js` | Runs inside the site: finds the parts by rule, reads their styles, writes the code |
+| `public/app.js` | The 3D stage and the side panel |
+
+To improve a wrong name, edit `nameSection` or `namePart` in `inpage.js`, delete that site's folder in `data/`, and paste the link again.
+
+## Limits
+
+- Sites that need a sign-in or refuse automated visits won't open. The tool says so and does not try to get around it.
+- Only the first 14,000 pixels of a page are used, and at most 260 parts.
+- A 3D scene, canvas or video becomes one still picture with no code. Three.js scenes can also be burst into their objects; scenes made with other tools (Unity, Babylon.js, plain WebGL) can't yet.
+- 3D models can be looked at but not downloaded: they belong to their creators.
+- Custom shader effects aren't copied, so a 3D object may look plainer than on the site.
+- Copied code keeps the structure and spacing, with placeholder words and pictures. Use your own content and colours.
+
+## Putting it online
+
+The repo is ready for [Vercel](https://vercel.com): import it and deploy, with no settings to change. `api/teardown.js` runs one capture per request with a small Chromium and streams the result straight back, so nothing people paste is stored.
+
+The hosted version is lighter than the one on your computer: pages are cut at 10,000 pixels, pictures are less sharp, very large 3D scenes are trimmed, and each visitor gets a few captures every ten minutes.

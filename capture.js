@@ -1,0 +1,172 @@
+import { chromium } from 'playwright';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { inspect } from './inpage.js';
+import { hook, census, extract } from './scene3d.js';
+import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
+
+const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5;
+let browser;
+const launch = async () => {
+  if (browser?.isConnected()) return browser;
+  const proxy = process.env.HTTPS_PROXY;
+  const args = ['--enable-unsafe-swiftshader', ...(ONLINE ? ['--disable-dev-shm-usage', '--renderer-process-limit=2', '--js-flags=--max-old-space-size=192', '--disk-cache-size=1', '--mute-audio'] : [])];
+  /* On Vercel: a small Chromium made for serverless functions */
+  if (process.env.VERCEL) {
+    const small = (await import('@sparticuz/chromium')).default;
+    return browser = await chromium.launch({ executablePath: await small.executablePath(), headless: true, args: [...args, '--no-sandbox', '--no-zygote', '--disable-setuid-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--disable-background-networking'], ...(proxy ? { proxy: { server: proxy, bypass: 'localhost,127.0.0.1' } } : {}) });
+  }
+  const start = sandbox => chromium.launch({ args, chromiumSandbox: sandbox, ...(proxy ? { proxy: { server: proxy, bypass: 'localhost,127.0.0.1' } } : {}) });
+  /* Use Chromium's own sandbox where the machine allows it */
+  return browser = ONLINE ? await start(true).catch(() => { console.log('Chromium sandbox is not available here.'); return start(false); }) : await start(false);
+};
+export class Friendly extends Error {}
+
+export async function capture(url, dir, say = () => {}) {
+  const b = await launch();
+  const ctx = await b.newContext({ viewport: { width: WIDTH, height: 860 }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false });
+  try {
+    /* Every request the page makes is checked too, not only the first address */
+    await ctx.route('**/*', async r => (await allowed(r.request().url())) ? r.continue().catch(() => {}) : r.abort().catch(() => {}));
+    /* Live connections go through the same address check as everything else */
+    await ctx.routeWebSocket('**/*', async ws => { if (await allowed(ws.url().replace(/^ws/, 'http'))) ws.connectToServer(); else ws.close(); });
+    await ctx.addInitScript(hook);
+    await ctx.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, o) { this.__td = type; return get.call(this, type, /webgl/.test(type) ? { ...o, preserveDrawingBuffer: true } : o); };
+    });
+    const page = await ctx.newPage();
+    /* Backstop for computers where names couldn't be looked up: check where the browser really connected */
+    /* If even the main page arrives from a private address, the whole connection runs through a VPN, proxy or
+       antivirus on this computer, so addresses can't be judged. Only a page that arrives directly can be caught straying. */
+    let strayed = null, direct = null, main = null;
+    if (!LOCAL && !PROXY) page.on('response', async r => {
+      const a = (await r.serverAddr().catch(() => null))?.ipAddress?.replace(/^\[|\]$/g, ''); if (!a) return;
+      if (r.request() === main) { direct = isPublic(a); if (!direct && ONLINE) strayed ??= a; if (!direct) console.log(`The page came through ${a}, probably a VPN, proxy or antivirus, so the address check is skipped for ${new URL(url).hostname}.`); return; }
+      if (!isPublic(a) && direct !== false) strayed ??= `${new URL(r.url()).hostname} (${a})`;
+    });
+    page.on('request', r => { if (!main && r.isNavigationRequest() && r.frame() === page.mainFrame()) main = r; });
+    const stop = () => { if (strayed && (ONLINE || direct === true)) { console.log(`Stopped: the page loaded something from ${strayed}`); throw new Friendly('That site sent the browser to a private address, so it was stopped.'); } };
+    page.on('dialog', d => d.dismiss().catch(() => {}));
+    /* The site's own errors, shown in the black window when something gets stuck */
+    const trouble = [], note = t => { if (trouble.length < 12 && !trouble.includes(t)) trouble.push(t); };
+    page.on('pageerror', e => note('Script error: ' + String(e.message).split('\n')[0].slice(0, 160)));
+    page.on('console', m => { if (m.type() === 'error') note('Console: ' + m.text().split('\n')[0].slice(0, 160)); });
+    page.on('requestfailed', q => note(`Failed to load ${q.url().slice(0, 110)} (${q.failure()?.errorText || 'error'})`));
+    page.on('response', q => { if (q.status() >= 400) note(`${q.status()} for ${q.url().slice(0, 120)}`); });
+    page.on('websocket', w => { w.on('close', () => note('Live connection closed: ' + w.url().slice(0, 100))); });
+    const report = () => { if (trouble.length) console.log(`\nWhat ${new URL(url).hostname} reported while loading:\n  - ` + trouble.join('\n  - ') + '\n'); };
+    /* Download activity, so we can tell a loading screen from a finished scene */
+    const net = { open: new Map(), last: Date.now() };
+    page.on('request', q => { net.open.set(q, Date.now()); net.last = Date.now(); });
+    for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, q => { net.open.delete(q); net.last = Date.now(); });
+    say('Opening the site');
+    let res;
+    try { res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); }
+    catch (e) { throw new Friendly(/Timeout/.test(e.message) ? 'That site took too long to answer.' : 'I couldn’t open that address. Check the link and try again.'); }
+    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+    stop();
+    const title = await page.title();
+    if (/just a moment|attention required|access denied|are you a robot|verify you are human/i.test(title) || [401, 403, 429, 503].includes(res?.status())) throw new Friendly('That site doesn’t allow automated visits, so it can’t be taken apart here.');
+    if (res && res.status() >= 400) throw new Friendly(`That page answered with an error (${res.status()}).`);
+
+    /* A page that scrolls inside a box instead of the window: let the box grow so the whole page shows */
+    await page.evaluate(() => {
+      if (document.documentElement.scrollHeight > innerHeight + 200) return;
+      const box = [...document.querySelectorAll('body *')].filter(e => { const s = getComputedStyle(e); return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 200 && e.clientHeight > innerHeight * .5 && e.clientWidth > innerWidth * .5; }).sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+      if (!box) return;
+      for (let e = box; e && e !== document.documentElement; e = e.parentElement) { e.style.setProperty('height', 'auto', 'important'); e.style.setProperty('max-height', 'none', 'important'); e.style.setProperty('overflow', 'visible', 'important'); if (getComputedStyle(e).position === 'fixed') e.style.setProperty('position', 'relative', 'important'); }
+      document.documentElement.style.setProperty('height', 'auto', 'important'); document.documentElement.style.setProperty('overflow', 'visible', 'important');
+    }).catch(() => {});
+    say('Scrolling to the end so everything loads');
+    await page.evaluate(async max => { const end = Math.min(max, document.documentElement.scrollHeight); for (let y = 0; y < end; y += 450) { scrollTo(0, y); await new Promise(r => setTimeout(r, 140)); } scrollTo(0, 0); await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]); await new Promise(r => setTimeout(r, 700)); }, MAX_H);
+    await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;scroll-behavior:auto!important;caret-color:transparent!important}' }).catch(() => {});
+    /* Pop-ups, cookie bars and chat bubbles float over the page. Hide them; nothing is clicked or accepted. */
+    await page.evaluate(() => { for (const e of document.body.querySelectorAll('*')) { const s = getComputedStyle(e); if (s.position !== 'fixed' && s.position !== 'sticky') continue; const r = e.getBoundingClientRect(), id = (e.id + ' ' + (e.className?.baseVal ?? e.className)).toLowerCase(); const top = r.top < 60 && r.height < 200 && r.width > innerWidth * .5; if (e.querySelector('canvas') || e.localName === 'canvas') continue;
+      /* A menu fixed down one side is part of the page: keep it, but pin it to the top */
+      if (s.position === 'fixed' && r.height > innerHeight * .7 && r.width > 110 && r.width < innerWidth * .4 && (r.left < 5 || r.right > innerWidth - 5) && e.querySelectorAll('a').length > 3) { e.style.cssText += `;position:absolute!important;top:0!important;bottom:auto!important;height:${r.height}px!important;width:${r.width}px!important`; continue; } if (/cookie|consent|gdpr|modal|popup|intercom|chat/.test(id) || (s.position === 'fixed' && !top)) e.style.setProperty('display', 'none', 'important'); } });
+
+    /* 3D sites keep loading after the page says it's done. Wait until objects stop appearing. */
+    const big3d = () => page.evaluate(() => [...document.querySelectorAll('canvas')].some(c => /webgl|webgpu/.test(c.__td || '') && c.getBoundingClientRect().width * c.getBoundingClientRect().height > innerWidth * innerHeight * .25)).catch(() => false);
+    let c3 = await page.evaluate(census).catch(() => null);
+    if (c3?.scenes || await big3d()) {
+      /* A loading screen can sit still while the real world downloads or is being unpacked. So "finished" needs:
+         no new objects, no file still downloading, and a page that answers quickly. A scene with only a few objects
+         is probably still a loading screen, so it has to stay quiet for longer. */
+      say('Waiting for the 3D scene to finish loading');
+      const t0 = Date.now(), LIMIT = ONLINE ? 60000 : 100000; let calm = 0, last = -1;
+      while (Date.now() - t0 < LIMIT) {
+        await page.waitForTimeout(1000);
+        const q0 = Date.now(); c3 = await page.evaluate(census).catch(() => c3); const lag = Date.now() - q0;
+        const n = c3 ? c3.meshes * 1e6 + c3.verts : 0, now = Date.now();
+        const open = [...net.open.values()].filter(t => now - t < 45000).length; // ignore connections that never end
+        calm = n === last && !open && now - net.last > 1500 && lag < 600 ? calm + 1 : 0; last = n;
+        const few = !c3?.scenes ? 5 : c3.meshes <= 12 ? 12 : 4, s = Math.round((now - t0) / 1000);
+        say(`Loading the 3D scene: ${s} s, ${c3?.meshes || 0} objects so far`);
+        if (calm >= few) break;
+      }
+    }
+    if (c3?.scenes) console.log(`3D scene: ${c3.meshes} objects after waiting.`), report();
+    say('Finding the parts');
+    const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
+    if (!data.parts.length) throw new Friendly('I couldn’t find any parts on that page. It may need a sign-in.');
+
+    await mkdir(dir, { recursive: true });
+    /* Copy the real 3D scene, if the site made one with Three.js */
+    if (c3?.meshes) {
+      say('Copying the 3D scene');
+      const model = await page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 }).catch(e => { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
+      if (model) {
+        const parts64 = [];
+        for (let i = 0; i < model.b64; i += 4e6) parts64.push(await page.evaluate(([a, b]) => window.__tdBin.slice(a, b), [i, i + 4e6]));
+        await page.evaluate(() => { delete window.__tdBin; });
+        await writeFile(path.join(dir, 'scene.bin'), Buffer.from(parts64.join(''), 'base64'));
+        delete model.b64;
+        await writeFile(path.join(dir, 'scene.json'), JSON.stringify(model));
+        data.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped };
+      }
+    }
+    /* 3D and animated canvases redraw forever, and without a graphics card a screenshot can wait for ever.
+       Freeze each one as a still picture, then stop the page's drawing loop. */
+    await page.evaluate(() => {
+      for (const c of document.querySelectorAll('canvas')) {
+        const r = c.getBoundingClientRect(); if (r.width < 40 || r.height < 40) continue;
+        let src; try { src = c.toDataURL('image/jpeg', .9); } catch { continue; }
+        /* The picture takes the canvas's exact place: same box, same position rules, same layer */
+        const img = document.createElement('img'), cs = getComputedStyle(c); img.src = src;
+        for (const p of ['position', 'top', 'left', 'right', 'bottom', 'margin', 'z-index', 'transform', 'transform-origin', 'float', 'grid-area', 'flex', 'align-self', 'justify-self', 'border-radius', 'vertical-align']) img.style.setProperty(p, cs.getPropertyValue(p));
+        img.style.display = cs.display === 'inline' ? 'inline-block' : cs.display;
+        img.style.width = r.width + 'px'; img.style.height = r.height + 'px'; img.style.objectFit = 'fill'; img.style.boxSizing = 'border-box';
+        for (const a of c.attributes) if (a.name.startsWith('data-td')) img.setAttribute(a.name, a.value);
+        c.before(img); c.style.setProperty('display', 'none', 'important');
+      }
+      window.requestAnimationFrame = () => 0;
+      for (let i = setTimeout(() => { }, 0); i > 0; i--) { clearTimeout(i); clearInterval(i); } // nothing may move between photos
+      document.querySelectorAll('video').forEach(v => v.pause());
+    }).catch(() => {});
+    await page.waitForTimeout(300);
+    stop();
+    say('Photographing each layer');
+    /* Very tall pages are photographed at normal size: at 1.5x they pass the browser's picture limit */
+    const sharp = data.height <= 6000;
+    /* In tiles, because one giant picture of a long page needs a lot of memory */
+    const tiles = Math.ceil(data.height / TILE);
+    const shoot = async (name, hide) => {
+      const tag = await page.addStyleTag({ content: hide.map(s => `${s},${s} *{visibility:hidden!important}`).join('') || '/**/' });
+      for (let i = 0; i < tiles; i++) await page.screenshot({ path: path.join(dir, `${name}-${i}.jpg`), type: 'jpeg', quality: 86, fullPage: true, clip: { x: 0, y: i * TILE, width: WIDTH, height: Math.min(TILE, data.height - i * TILE) }, animations: 'disabled', scale: sharp ? 'device' : 'css', timeout: 60000 });
+      await tag.evaluate(t => t.remove());
+    };
+    await shoot('0', ['[data-td="1"]', '[data-td="2"]', '[data-td-over]']);
+    data.over = data.parts.some(p => p.over);
+    if (data.over) await shoot('over', ['[data-td="1"]', '[data-td="2"]']);
+    data.under = data.parts.some(p => p.under);
+    if (data.under) await shoot('under', ['[data-td="1"]:not([data-td-under])', '[data-td="2"]', '[data-td-over]']);
+    await shoot('1', ['[data-td="2"]']);
+    await shoot('2', []);
+    stop();
+    Object.assign(data, { url, tile: TILE, tiles, scale: sharp ? SCALE : 1, cut: data.full > MAX_H + 40, made: Date.now() });
+    await writeFile(path.join(dir, 'site.json'), JSON.stringify(data));
+    return data;
+  } finally { await ctx.close().catch(() => {}); if (ONLINE) { await browser?.close().catch(() => {}); browser = null; } }
+}
+export const closeBrowser = () => browser?.close();
