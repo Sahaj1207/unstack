@@ -88,6 +88,8 @@ export function grab() {
     const media = /^(img|picture|video|canvas)$/.test(tag), svg = tag === 'svg', logo = (media || svg) && branded(e); if (svg || media) { if (r.width < 2 || r.height < 2) return []; }
     const pic = svg && !logo && r.width <= 72 && r.height <= 72 ? icon(e) : null, shown = media || svg ? (tag === 'picture' && e.querySelector('img')) || e : e; if (media || svg) tag = pic || logo ? 'svg' : 'img'; else if (!OK.test(tag)) tag = 'div';
     const v = styles(shown), o = differ(v, tag, up), node = { i: count++, t: tag };
+    /* A <picture> often holds the place while the image inside holds the looks */
+    if (shown !== e) { const w = differ(styles(e), 'div', up); for (const p of ['position', 'top', 'right', 'bottom', 'left', 'z-index', 'grid-column', 'grid-row', 'margin', 'align-self', 'justify-self', 'order', 'flex-grow', 'flex-shrink', 'flex-basis']) if (w[p] !== undefined && o[p] === undefined) o[p] = w[p]; }
     if (svg || media) {
       const w = v.width, h = v.height, wide = /%/.test(w) || (r.width > up.__w * .97 && r.width > 100); o.width = wide ? '100%' : `${Math.round(r.width)}px`;
       if (r.width > 60) o['max-width'] = '100%'; if (/%/.test(h) && /\d(px|%)$/.test(up.height) || o.position === 'absolute') o.height = /%/.test(h) ? h : `${Math.round(r.height)}px`; else if (r.width > 60 && tag === 'img') { delete o.height; o['aspect-ratio'] = `${Math.round(r.width)} / ${Math.round(r.height)}`; } else o.height = `${Math.round(r.height)}px`;

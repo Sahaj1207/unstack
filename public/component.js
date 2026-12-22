@@ -55,14 +55,21 @@ export function cut(site, p, from) {
     const a = g.A?.[x.i]; if (a) { x.an = a; for (const k in g.K) if (a.includes(k)) used.add(k); }
   });
   /* The page placed this part; on its own it starts fresh */
-  const s = root.s, inline = /^(Button|Links|Logo|Heading|Main heading|Text|Text field)$/.test(p.name) || /^(a|button|input|span)$/.test(root.t), W = Math.ceil(p.w) + (/^(Links|Logo|Heading|Main heading|Text)$/.test(p.name) ? 1 : 0), H = Math.round(p.h);
+  const s = root.s, solidBox = /^(Card|Column|Panel)$/.test(p.name) || !p.depth, inline = !solidBox && (/^(Button|Links|Logo|Heading|Main heading|Text|Text field)$/.test(p.name) || /^(a|button|input|span)$/.test(root.t)), W = Math.ceil(p.w) + (/^(Links|Logo|Heading|Main heading|Text)$/.test(p.name) ? 1 : 0), H = Math.round(p.h);
   for (const k of ['margin', 'top', 'right', 'bottom', 'left', 'z-index', 'float', 'clear', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'justify-self', 'order', 'grid-column', 'grid-row', 'min-width']) delete s[k];
   if (s['box-sizing']) { delete s['box-sizing']; if (/px$/.test(s.width || '')) s.width = W + 'px'; if (/px$/.test(s.height || '')) s.height = H + 'px'; }
   if (s.opacity === '0') delete s.opacity; if (/translate/.test(s.transform || '') || /matrix/.test(s.transform || '')) delete s.transform; s.position = 'relative'; if (/^(h[1-6]|p|ul|ol|figure|blockquote|dl)$/.test(root.t)) s.margin = '0';
-  if (p.name === 'Button' || /^(a|button|span)$/.test(root.t)) { const d = s.display || (root.t === 'button' ? 'inline-block' : 'inline'); s.display = d === 'flex' ? 'inline-flex' : d === 'grid' ? 'inline-grid' : /inline-/.test(d) ? d : 'inline-block'; if (/%|calc/.test(s.width || '')) s.width = W + 'px'; if (/%/.test(s.height || '')) s.height = H + 'px'; }
+  if (solidBox && /inline/.test(s.display || (/^(a|button|span)$/.test(root.t) ? 'inline' : ''))) s.display = /flex/.test(s.display || '') ? 'flex' : 'block';
+  if (/^(Heading|Main heading|Text)$/.test(p.name) && s.display === 'inline') s.display = 'block';
+  /* A button that holds only an icon has no words to give it a size */
+  let said = false; walk(root, x => { if ((x.k || []).some(k => typeof k === 'string' && k.trim())) said = true; });
+  if (p.name === 'Button' && !said && W < 90) { s.width = W + 'px'; s.height = H + 'px'; }
+  if (!solidBox && (p.name === 'Button' || /^(a|button|span)$/.test(root.t))) { const d = s.display || (root.t === 'button' ? 'inline-block' : 'inline'); s.display = d === 'flex' ? 'inline-flex' : d === 'grid' ? 'inline-grid' : /inline-/.test(d) ? d : 'inline-block'; if (/%|calc/.test(s.width || '')) s.width = W + 'px'; if (/%/.test(s.height || '')) s.height = H + 'px'; }
   else if (root.t !== 'img' && root.t !== 'svg') {
     if (!/^\d[\d.]*px$/.test(s.width || '') || !inline) { s.width = '100%'; if (p.depth && !s['max-width']?.endsWith('px')) s['max-width'] = W + 'px'; else if (p.depth) s['max-width'] = Math.min(W, parseFloat(s['max-width'])) + 'px'; else delete s['max-width']; }
     if (/%|vh/.test(s.height || '')) delete s.height; if (/%/.test(s['min-height'] || '')) delete s['min-height'];
+    /* The site's own font may be missing, and the stand-in is often a little wider */
+    const f = (s['font-family'] || '').split(',')[0].replace(/["']/g, '').trim(); if (inline && f && !PLAIN.test(f) && !real(f) && !(site.fonts || []).join(' ').replace(/\+/g, ' ').includes(f)) s['max-width'] = Math.round(W * 1.1) + 'px';
     let floats = false; walk(root, x => { if (x !== root && x.s.position === 'absolute') floats = true; });
     if (!inline && !s.height && (floats || /flex|grid/.test(s.display || '') || /Card|Panel|Column/.test(p.name))) s['min-height'] = H + 'px';
   } else { s.width = W + 'px'; s['max-width'] = '100%'; if (root.t === 'svg') s.height = H + 'px'; else s['aspect-ratio'] = `${W} / ${H}`; delete s['min-height']; }
@@ -73,8 +80,8 @@ export function cut(site, p, from) {
 
 /* ---------- Fonts ---------- */
 /* Free fonts on Google Fonts. Many sites host these themselves, so a copied part can still show them. */
-const FREE = 'Inter|Inter Tight|Roboto|Roboto Mono|Open Sans|Lato|Montserrat|Poppins|Manrope|DM Sans|DM Mono|DM Serif Display|Space Grotesk|Space Mono|Work Sans|Plus Jakarta Sans|Geist|Geist Mono|IBM Plex Sans|IBM Plex Mono|IBM Plex Serif|Outfit|Sora|Figtree|Urbanist|Lexend|Rubik|Nunito|Nunito Sans|Raleway|Oswald|Playfair Display|Merriweather|Source Sans 3|Source Code Pro|Source Serif 4|JetBrains Mono|Fira Code|Fira Sans|Archivo|Barlow|Bricolage Grotesque|Instrument Sans|Instrument Serif|Hanken Grotesk|Onest|Red Hat Display|Syne|Unbounded|Karla|Mulish|Noto Sans|Noto Sans Devanagari|Mukta|Hind|Baloo 2|Bebas Neue|Cormorant Garamond|EB Garamond|Libre Franklin|Libre Baskerville|Lora|Public Sans|Quicksand|Schibsted Grotesk|Albert Sans|Be Vietnam Pro|Epilogue|Familjen Grotesk|Fraunces|Newsreader|Spectral|Anton|Caveat|Kanit|Ubuntu|TASA Orbiter Display|TASA Orbiter Text'.split('|');
-const flat = s => s.toLowerCase().replace(/["'_\s-]/g, '').replace(/(fallback|variable|var|vf)$/g, ''), known = new Map(FREE.map(f => [flat(f), f])); known.set('sourcesanspro', 'Source Sans 3'); known.set('geistsans', 'Geist');
+const FREE = 'Inter|Inter Tight|Roboto|Roboto Mono|Open Sans|Lato|Montserrat|Poppins|Manrope|DM Sans|DM Mono|DM Serif Display|Space Grotesk|Space Mono|Work Sans|Plus Jakarta Sans|Geist|Geist Mono|IBM Plex Sans|IBM Plex Mono|IBM Plex Serif|Outfit|Sora|Figtree|Urbanist|Lexend|Rubik|Nunito|Nunito Sans|Raleway|Oswald|Playfair Display|Merriweather|Source Sans 3|Source Code Pro|Source Serif 4|JetBrains Mono|Fira Code|Fira Sans|Archivo|Barlow|Bricolage Grotesque|Instrument Sans|Instrument Serif|Hanken Grotesk|Onest|Red Hat Display|Syne|Unbounded|Karla|Mulish|Noto Sans|Noto Sans Devanagari|Mukta|Hind|Baloo 2|Bebas Neue|Cormorant Garamond|EB Garamond|Libre Franklin|Libre Baskerville|Lora|Public Sans|Quicksand|Schibsted Grotesk|Albert Sans|Be Vietnam Pro|Epilogue|Familjen Grotesk|Fraunces|Newsreader|Spectral|Anton|Caveat|Kanit|Ubuntu|TASA Orbiter|TASA Explorer'.split('|');
+const flat = s => s.toLowerCase().replace(/["'_\s-]/g, '').replace(/(fallback|variable|var|vf)$/g, ''), known = new Map(FREE.map(f => [flat(f), f])); known.set('sourcesanspro', 'Source Sans 3'); known.set('geistsans', 'Geist'); known.set('tasaorbiterdisplay', 'TASA Orbiter'); known.set('tasaorbitertext', 'TASA Orbiter');
 const real = f => { let k = flat(f).replace(/fallback/, ''); if (known.has(k)) return known.get(k); k = k.replace(/(thin|extralight|light|regular|medium|semibold|bold|extrabold|black)$/, ''); if (known.has(k)) return known.get(k); const m = f.match(/^_{2}(.+?)_(?:Fallback_)?[0-9a-f]{6}$/i); return m ? known.get(flat(m[1])) : null; };
 const PLAIN = /^(serif|sans-serif|monospace|system-ui|ui-[\w-]+|cursive|fantasy|-apple-system|blinkmacsystemfont|inherit|segoe ui.*|arial|helvetica.*|times.*|georgia|courier.*|menlo|consolas|verdana|tahoma|apple color emoji|noto color emoji|sf .*)$/i;
 export function fontsOf(c) {
@@ -82,7 +89,7 @@ export function fontsOf(c) {
   walk(c.root, n => { const f = n.s['font-family'], w = parseInt(n.s['font-weight']) || 400; if (f) { const first = f.split(',')[0].replace(/["']/g, '').trim(); if (!PLAIN.test(first) && !linked.includes(`family=${first.toLowerCase()}`)) { const g = real(first); g ? want.set(g, (want.get(g) || new Set())) : missing.add(first); } } for (const s of want.values()) s.add(Math.round(w / 100) * 100 || 400); });
   const urls = [...c.links]; for (const f of want.keys()) urls.push(`https://fonts.googleapis.com/css2?family=${f.replace(/ /g, '+')}:wght@400;500;600;700&display=swap`);
   /* A font with one weight only answers to a plain request */
-  return { urls: urls.map(u => /(Bebas\+Neue|Anton|DM\+Serif\+Display|Instrument\+Serif|TASA|Space\+Mono|DM\+Mono|Libre\+Baskerville|Unbounded|Lato|Newsreader)/.test(u) && !c.links.includes(u) ? u.replace(/:wght@[\d;]+/, '') : u), missing: [...missing].filter(x => !/icon|symbol/i.test(x)).slice(0, 3) };
+  return { urls: urls.map(u => /(Bebas\+Neue|Anton|DM\+Serif\+Display|Instrument\+Serif|Space\+Mono|DM\+Mono|Libre\+Baskerville|Unbounded|Lato|Newsreader)/.test(u) && !c.links.includes(u) ? u.replace(/:wght@[\d;]+/, '') : u), missing: [...missing].filter(x => !/icon|symbol/i.test(x)).slice(0, 3) };
 }
 const family = v => { const first = v.split(',')[0].replace(/["']/g, '').trim(), g = real(first); return g && g !== first ? v.replace(/^[^,]+/, `"${g}"`) : v; };
 

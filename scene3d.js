@@ -19,9 +19,9 @@ export function hook() {
 
 /* How many visible meshes the site has made so far (used to wait for loading to finish) */
 export function census() {
-  let n = 0, v = 0;
-  for (const s of window.__tdScenes || []) s.traverseVisible?.(o => { if (o.isMesh && o.geometry?.attributes?.position) { n++; v += o.geometry.attributes.position.count; } });
-  return { scenes: window.__tdScenes?.size || 0, meshes: n, verts: v, three: !!window.__THREE__ };
+  let n = 0, v = 0, solid = 0;
+  for (const s of window.__tdScenes || []) s.traverseVisible?.(o => { if (o.isMesh && o.geometry?.attributes?.position) { n++; v += o.geometry.attributes.position.count; const m = [o.material].flat()[0]; if (!(m?.isShaderMaterial && (/^Plane/.test(o.geometry.type) || (o.geometry.index?.count || o.geometry.attributes.position.count) <= 6) && !Object.values(m.uniforms || {}).some(u => u?.value?.isTexture))) solid++; } });
+  return { scenes: window.__tdScenes?.size || 0, meshes: n, solid, verts: v, three: !!window.__THREE__ };
 }
 
 /* Copies the scene into one binary buffer (kept on window, fetched in slices) plus a description */

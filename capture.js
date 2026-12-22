@@ -153,7 +153,7 @@ async function once(url, dir, say, follow, run = {}) {
 
     /* 3D sites keep loading after the page says it's done. Wait until objects stop appearing. */
     const big3d = () => page.evaluate(() => [...document.querySelectorAll('canvas')].some(c => /webgl|webgpu/.test(c.__td || '') && c.getBoundingClientRect().width * c.getBoundingClientRect().height > innerWidth * innerHeight * .25)).catch(() => false);
-    let c3 = await page.evaluate(census).catch(() => null);
+    let flatOnly = false, c3 = await page.evaluate(census).catch(() => null);
     if (run.flat) c3 = null;
     else if (c3?.scenes || await big3d()) {
       run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 85000 : 260000) - (Date.now() - run.start)));
@@ -170,10 +170,16 @@ async function once(url, dir, say, follow, run = {}) {
         calm = n === last && !open && now - net.last > 1500 && lag < 600 ? calm + 1 : 0; last = n;
         const few = !c3?.scenes ? 5 : c3.meshes <= 12 ? 12 : 4, s = Math.round((now - t0) / 1000);
         say(`Loading the 3D scene: ${s} s, ${c3?.meshes || 0} objects so far`);
+        /* Nothing but painted flat sheets for a while: there is no scene to wait for, so stop the drawing here and now */
+        if (s >= 6 && c3?.meshes && !c3.solid && !open) { flatOnly = true; break; }
         if (calm >= few) break;
       }
     }
     if (c3?.scenes) console.log(`3D scene: ${c3.meshes} objects after waiting.`), report();
+    if (flatOnly) {
+      await Promise.race([page.evaluate(() => { window.requestAnimationFrame = () => 0; for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (G) for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) if (G.prototype[k]) G.prototype[k] = () => { }; }).catch(() => {}), new Promise(r => setTimeout(r, 20000))]);
+      run.painted = true; c3 = null;
+    }
     say('Finding the parts');
     /* From here on the page must not change: the parts are measured once, then photographed several times.
        Animations jump to their end, pictures appear at once, and the page's own scripts are switched off.
@@ -190,6 +196,8 @@ async function once(url, dir, say, follow, run = {}) {
     if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
     if (!data.parts.length) throw new Friendly('I couldn’t find any parts on that page. It may need a sign-in.');
 
+    const backdrop = () => { data.painted = true; for (const p of data.parts) if (p.name === '3D scene') p.name = 'Live background'; };
+    if (run.painted) backdrop();
     await mkdir(dir, { recursive: true });
     /* Copy the real 3D scene, if the site made one with Three.js */
     if (c3?.meshes) {
@@ -202,7 +210,7 @@ async function once(url, dir, say, follow, run = {}) {
       })().catch(e => { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
       /* Many sites only use 3D code to paint a moving background on a flat sheet. That has nothing to take apart. */
       const sheet = p => /shader/i.test(p.material) && p.tex < 0 && (p.shape === 'Plane' || p.tris <= 2);
-      if (model && model.pieces.every(sheet)) { run.painted = data.painted = true; for (const p of data.parts) if (p.name === '3D scene') p.name = 'Live background'; await page.evaluate(() => { delete window.__tdBin; }); }
+      if (model && model.pieces.every(sheet)) { run.painted = true; backdrop(); await page.evaluate(() => { delete window.__tdBin; }); }
       else if (model) {
         const parts64 = [];
         for (let i = 0; i < model.b64; i += 4e6) parts64.push(await page.evaluate(([a, b]) => window.__tdBin.slice(a, b), [i, i + 4e6]));
@@ -256,7 +264,7 @@ async function once(url, dir, say, follow, run = {}) {
     await shoot('1', ['[data-td="2"]']);
     await shoot('2', []);
     clearTimeout(run.timer);
-    if (run.flat) { if (run.painted) { data.painted = true; for (const p of data.parts) if (p.name === '3D scene') p.name = 'Live background'; } else if (run.model) data.model = run.model; else data.heavy = run.meshes || 1; }
+    if (run.flat) { if (run.painted) backdrop(); else if (run.model) data.model = run.model; else data.heavy = run.meshes || 1; }
     stop();
     /* The photos are done, so now the page can be read more deeply. If any of this fails, the capture is still good. */
     say('Reading how it moves and what it is built with');
