@@ -439,7 +439,7 @@ async function take(url, fresh = false) {
         const rd = res.body.pipeThrough(new TextDecoderStream()).getReader(); let buf = '';
         for (;;) {
           /* The server says something every second or two. Long silence means it is gone, even if the line still looks open */
-          let quiet; const { value, done } = await Promise.race([rd.read(), new Promise((_, no) => { quiet = setTimeout(() => { rd.cancel().catch(() => { }); no(new Error('silent')); }, local ? 180000 : 25000); })]).finally(() => clearTimeout(quiet)); if (done) break;
+          let quiet; const { value, done } = await Promise.race([rd.read(), new Promise((_, no) => { quiet = setTimeout(() => { rd.cancel().catch(() => { }); no(new Error('silent')); }, local ? 180000 : 40000); })]).finally(() => clearTimeout(quiet)); if (done) break;
           buf += value; const lines = buf.split('\n'); buf = lines.pop();
           for (const l of lines) { const m = JSON.parse(l); if (m.job) { if (job && m.job !== job) { if (++restarts > 1) { err = 'That site keeps stopping the free server. It may still work if you run Unstack on your own computer.'; break; } got = {}; full.clear(); } job = m.job; } if (m.shot && waiting) wait(true, m.shot); if (m.say) say(m.say + '…'); if (m.note) tell = m.note; if (m.error) err = m.error; if (m.file) { if (!got[m.file]) say('Bringing it to you…'); (got[m.file] ??= []).push(m.data); if (m.end) full.add(m.file); } if (m.id) id = m.id; }
         }

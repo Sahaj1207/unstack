@@ -264,17 +264,26 @@ async function once(url, dir, say, follow, run = {}) {
     return data;
   } finally { if (!ONLINE) await ctx.close().catch(() => {}); if (ONLINE) await shut(b); }
 }
-const shut = async b => {
-  if (b === browser) browser = null; if (!b) return;
-  const closed = await Promise.race([b.close().then(() => true, () => true), new Promise(r => setTimeout(r, 6000, false))]);
-  /* A jammed browser ignores being closed and keeps the processor busy. End it, and only it: a browser that this program started. */
-  if (!closed && ONLINE) for (const pid of (await readdir('/proc').catch(() => [])).filter(p => /^\d+$/.test(p))) {
+/* Browsers this program started that are running right now (Linux only) */
+const running = async () => {
+  const found = [];
+  for (const pid of (await readdir('/proc').catch(() => [])).filter(p => /^\d+$/.test(p))) {
     const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => ''), [, name, rest] = stat.match(/\((.*)\) (.*)/s) || [];
     if (!/chrom|headless/i.test(name || '')) continue;
-    const [, parent, group] = rest.split(' ').map(Number);
-    if (parent !== process.pid) continue;
-    console.log(`Ending a jammed browser (${name}).`);
-    try { process.kill(group === +pid ? -pid : +pid, 'SIGKILL'); } catch { }
+    const [, parent, group] = rest.split(' ').map(Number); if (parent === process.pid) found.push(group === +pid ? -pid : +pid);
   }
+  return found;
+};
+/* Each browser is closed once, however many times it is asked for */
+const closing = new WeakMap();
+const shut = b => {
+  if (b === browser) browser = null; if (!b) return Promise.resolve();
+  if (!closing.has(b)) closing.set(b, (async () => {
+    const old = ONLINE ? await running() : []; // noted now, so a browser started later is never touched
+    const closed = await Promise.race([b.close().then(() => true, () => true), new Promise(r => setTimeout(r, 6000, false))]);
+    /* A jammed browser ignores being closed and keeps the processor busy, so end it */
+    if (!closed) for (const pid of old) try { process.kill(pid, 'SIGKILL'); console.log('Ended a jammed browser.'); } catch { }
+  })());
+  return closing.get(b);
 };
 export const closeBrowser = () => shut(browser);
