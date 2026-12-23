@@ -20,7 +20,7 @@ goto run
 echo Installing. The first time can take a few minutes...
 call npm install
 if not exist "node_modules\three" (
-  echo The install failed. Send the message above to Claude.
+  echo The install failed. Check your internet connection and run this again.
   pause
   exit /b 1
 )

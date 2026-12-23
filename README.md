@@ -1,21 +1,29 @@
 # Unstack
 
+**Try it: https://unstack-bay.vercel.app**
+
 Paste a link. The site is photographed layer by layer, bursts apart in 3D, and every part shows its fonts, colours, spacing and code.
 
 If the site draws a 3D scene with Three.js, the real scene is copied too. Press **Take the 3D scene apart** to burst it into its objects, spin it and click any object.
 
 No API key and no paid service.
 
-## Run it
+## Run it on your computer
+
+The online version is free but small. Run it yourself for very heavy sites, longer pages and sharper pictures.
 
 You need [Node.js](https://nodejs.org) 20 or newer.
 
 ```
+git clone https://github.com/Sahaj1207/unstack.git
+cd unstack
 npm install
 npm start
 ```
 
 Then open http://localhost:4321. The first install also downloads a hidden Chromium browser, so it takes a few minutes.
+
+On Windows, without Git: press **Code**, then **Download ZIP**, extract it and double-click `start.bat`.
 
 To take apart a site you are building on your own computer, allow local addresses:
 
@@ -52,7 +60,7 @@ To improve a wrong name, edit `nameSection` or `namePart` in `inpage.js`, delete
 - **Style:** the site's colours, type, spacing and corners, ready to copy as CSS variables
 - **Built with:** frameworks, site builders and tools that leave a clear mark on the page (`deep.js`)
 
-All of it comes from what the browser already receives. No AI runs inside, and server code can't be seen.
+All of it comes from what the browser already receives. Server code can't be seen.
 
 ## Limits
 
@@ -69,3 +77,9 @@ All of it comes from what the browser already receives. No AI runs inside, and s
 The repo is ready for [Vercel](https://vercel.com): import it and deploy, with no settings to change. `api/teardown.js` runs one capture per request with a small Chromium and streams the result straight back. The files stay in the server's temporary folder for a few minutes, so a visitor whose connection drops can carry on, and are then replaced or thrown away with the server.
 
 The hosted version is lighter than the one on your computer: pages are cut at 10,000 pixels, pictures are less sharp, very large 3D scenes are trimmed, and each visitor gets a few captures every ten minutes.
+
+## Please use it fairly
+
+Unstack is for learning and prototyping. The designs you take apart still belong to the people who made them.
+
+Built by [Sahaj](https://github.com/Sahaj1207), with Claude.
