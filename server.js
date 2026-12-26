@@ -9,10 +9,10 @@ import { allowed, ONLINE } from './guard.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url)), DATA = process.env.DATA_DIR || path.join(root, 'data');
 const PORT = process.env.PORT || 4321, HOST = process.env.HOST || (ONLINE ? '0.0.0.0' : '127.0.0.1'), DAY = 864e5, MAX_WAIT = ONLINE ? 4 : 8;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.bin': 'application/octet-stream' };
 const VENDOR = { '/vendor/three.module.js': 'three/build/three.module.js', '/vendor/three.core.js': 'three/build/three.core.js', '/vendor/OrbitControls.js': 'three/examples/jsm/controls/OrbitControls.js' };
 
-const VERSION = '6';
+const VERSION = '7';
 /* Everything printed in the window is also kept in data/log.txt */
 mkdirSync(DATA, { recursive: true });
 for (const k of ['log', 'error']) { const say = console[k]; console[k] = (...a) => { say(...a); try { appendFileSync(path.join(DATA, 'log.txt'), new Date().toLocaleTimeString() + '  ' + a.map(x => x?.stack || String(x)).join(' ') + '\n'); } catch { } }; }
@@ -82,7 +82,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/quit' && HOST === '127.0.0.1' && req.headers['x-teardown'] === 'quit' && !req.headers.origin) { res.end('bye'); console.log('A newer copy is starting, so this one is closing.'); setTimeout(() => process.exit(0), 200); return; }
     if (req.method !== 'GET') return res.writeHead(405).end();
     if (p === '/api/sites') return await gallery(res);
-    const shot = p.match(/^\/data\/([a-f0-9]{16}|sample|unstack|probe)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg|thumb\.jpg)$/);
+    const shot = p.match(/^\/data\/([a-f0-9]{16}|sample|unstack|probe)\/(site\.json|scene\.json|scene\.bin|(?:over|under|[012])(?:-\d{1,2})?\.jpg|thumb\.jpg|clip-\d\.webp)$/);
     const file = shot ? path.join(DATA, shot[1], shot[2]) : VENDOR[p] ? path.join(root, 'node_modules', VENDOR[p]) : { '/': 'index.html', '/app.js': 'app.js', '/model.js': 'model.js', '/component.js': 'component.js', '/lab.js': 'lab.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg', '/preview.jpg': 'preview.jpg' }[p] && path.join(root, 'public', p === '/' ? 'index.html' : p.slice(1));
     if (!file || !(await stat(file).catch(() => null))) return res.writeHead(404).end('Not found');
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' }).end(await readFile(file));

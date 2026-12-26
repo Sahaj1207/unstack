@@ -4,7 +4,7 @@
 /* Notes every animation a script starts, from the moment the page opens */
 export function watch() {
   const was = Element.prototype.animate; if (!was) return;
-  Element.prototype.animate = function (frames, opts) { try { const l = this.__tdMoves ??= []; if (l.length < 4) l.push([JSON.parse(JSON.stringify(frames)), typeof opts === 'number' ? { duration: opts } : { duration: +opts?.duration || 0, easing: String(opts?.easing || ''), iterations: String(opts?.iterations ?? 1) }]); } catch { } return was.call(this, frames, opts); };
+  Element.prototype.animate = function (frames, opts) { try { const l = this.__tdMoves ??= []; if (l.length < 4) l.push([JSON.parse(JSON.stringify(frames)), typeof opts === 'number' ? { duration: opts, t: performance.now() } : { t: performance.now(), duration: +opts?.duration || 0, easing: String(opts?.easing || ''), iterations: String(opts?.iterations ?? 1) }]); } catch { } return was.call(this, frames, opts); };
 }
 
 /* Only names what leaves a clear mark on the page, and says what that mark was */
@@ -69,7 +69,7 @@ export function builtWith(headers) {
 
 /* How each part moves. sheets: text of stylesheets the page isn't allowed to read itself */
 export function motionOf(sheets) {
-  const frames = new Map(), hovers = [], t0 = performance.now(), late = () => performance.now() - t0 > 6000, KEEP = /^(opacity|transform|translate|scale|rotate|filter|background-color|background|color|border-color|box-shadow|letter-spacing|text-decoration-line|text-decoration|clip-path|width|height|background-position|stroke-dashoffset|top|left|right|bottom)$/;
+  const frames = new Map(), hovers = [], t0 = performance.now(), late = () => performance.now() - t0 > 6000, KEEP = /^(opacity|transform|translate|scale|rotate|filter|background-color|background|color|border-color|box-shadow|letter-spacing|text-decoration-line|text-decoration|clip-path|width|height|background-position|background-size|stroke-dashoffset|top|left|right|bottom)$/;
   const lists = []; let css = '';
   for (const s of document.styleSheets) { let r = null; try { r = s.cssRules; } catch { } if (r) lists.push(r); else { const text = sheets[s.href]; if (text) try { const n = new CSSStyleSheet(); n.replaceSync(text); lists.push(n.cssRules); } catch { } } }
   for (const s of document.adoptedStyleSheets || []) try { lists.push(s.cssRules); } catch { }
@@ -102,15 +102,16 @@ export function motionOf(sheets) {
     if (span('y') > 1) out.push(loop && Math.abs(A.y - B.y) < 1 ? 'bobs up and down' : A.y > B.y ? 'slides up' : 'slides down');
     if (span('x') > 1) out.push(loop ? 'slides across' : A.x > B.x ? 'slides left' : 'slides right');
     if (span('s') > .005) out.push(loop ? 'pulses' : A.s < B.s ? 'grows' : 'shrinks');
-    if (has('clip-path')) out.push('is uncovered'); if (has('filter')) out.push('changes focus or colour'); if (has('stroke-dashoffset')) out.push('draws a line'); if (has('background-position')) out.push('moves its background'); if (has('width') || has('height')) out.push('changes size');
+    if (has('clip-path')) out.push('is uncovered'); if (has('filter')) out.push('changes focus or colour'); if (has('stroke-dashoffset')) out.push('draws a line'); if (has('background-size')) out.push('draws a highlight'); else if (has('background-position')) out.push('moves its background'); if (has('width') || has('height')) out.push('changes size');
     if (!out.length && (has('background-color') || has('color') || has('background'))) out.push('changes colour'); if (!out.length) out.push('moves'); return out.join(', ');
   };
   const clean = (p, el) => { const o = {}; for (const [k, v] of Object.entries(p)) o[k] = fill(String(v), el); const t = tf(o); for (const k of ['translate', 'rotate', 'scale']) delete o[k]; if (t) o.transform = t; else if (o.transform === 'none' || 'transform' in o) o.transform = 'none'; return o; };
   const cap = s => s[0].toUpperCase() + s.slice(1);
 
   const parts = [...document.querySelectorAll('[data-td-i]')], at = new Map(parts.map(e => [e, +e.dataset.tdI])), res = {};
-  const give = (i, m) => { const l = res[i] ??= []; if (l.length < 4 && !l.some(x => x.text === m.text && x.on === m.on)) l.push(m); };
+  const give = (i, m) => { const l = res[i] ??= []; if (l.length < 6 && !l.some(x => x.text === m.text && x.on === m.on)) l.push(m); };
   const near = e => { for (let p = e; p; p = p.parentElement) if (at.has(p)) return p; return null; };
+  window.__tdTell = { words, cap, say, near, at, clean };
   /* Animations in the stylesheet, and ones started by scripts */
   for (const e of [...document.querySelectorAll('body *')].slice(0, 6000)) {
     if (late()) break; const home = near(e); if (!home) continue;

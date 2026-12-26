@@ -1,6 +1,6 @@
 /* Runs inside the visited page. Finds the parts by rule, and measures them. (grab.js copies their code.)
    Returns plain data; adds data-td="depth" marks so capture.js can photograph one layer at a time. */
-export function inspect({ maxH, maxParts }) {
+export function inspect({ maxH, maxParts, bands }) {
   const W = document.documentElement.clientWidth;
   const INH = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align', 'white-space', 'text-transform', 'list-style-type'];
   const OWN = ['display', 'position', 'top', 'left', 'right', 'bottom', 'z-index', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-self', 'justify-self', 'flex-grow', 'flex-shrink', 'flex-basis', 'gap', 'grid-template-columns', 'padding', 'margin', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-radius', 'box-shadow', 'background-color', 'background-size', 'background-position', 'overflow', 'opacity', 'transform', 'text-decoration-line', 'object-fit', 'max-width'];
@@ -24,7 +24,8 @@ export function inspect({ maxH, maxParts }) {
   const skip = /^(script|style|noscript|template|link|meta|br|hr|iframe|source|track|path)$/;
   /* Some builders (Framer, for one) wrap things in boxes with "display: contents". Those have no size of their own, so look straight through them */
   const hollow = e => read(e).display === 'contents';
-  const kidsOf = el => [...el.children].flatMap(k => skip.test(k.localName) || k === frame ? [] : hollow(k) ? kidsOf(k) : [k]);
+  const pinned = [...document.querySelectorAll('[data-td-pin]')];
+  const kidsOf = el => [...el.children].flatMap(k => skip.test(k.localName) || k === frame || pinned.includes(k) ? [] : hollow(k) ? kidsOf(k) : [k]);
   const homeOf = e => { let p = e.parentElement; while (p && p !== document.body && hollow(p)) p = p.parentElement; return p; };
 
   /* ---- Full-width sections ---- */
@@ -35,8 +36,12 @@ export function inspect({ maxH, maxParts }) {
       const big = kids.filter(k => { const b = box(k); return b.w >= W * .6 && b.h >= 36; });
       const stacked = big.filter((k, i) => !i || box(k).y >= box(big[i - 1]).y + box(big[i - 1]).h * .5);
       const whole = /^(header|footer|nav|form)$/.test(t) || (/^(section|article)$/.test(t) && r.h < 2600);
-      if (el === document.body || (!whole && stacked.length >= 2 && r.h > 420) || (!whole && big.length === 1 && box(big[0]).h > r.h * .85 && !solid(read(el)['background-color']))) { (el === document.body ? kids.filter(k => box(k).w >= W * .4) : big).forEach(split); return; }
-      if (r.w >= W * .4 && r.h >= 30) out.push(el);
+      const giant = r.h > 2400 && !whole && big.some(k => box(k).h > r.h * .8); // a floating menu lying over the rest of the page
+      if (el === document.body || giant || (!whole && stacked.length >= 2 && r.h > 420) || (!whole && big.length === 1 && box(big[0]).h > r.h * .85 && !solid(read(el)['background-color']))) { (el === document.body ? kids.filter(k => box(k).w >= W * .4) : big).forEach(split); return; }
+      /* A very tall block made of narrow blocks, one under the other: those are the sections */
+      const rows = r.h > 2400 && !whole ? kids.filter(k => { const b = box(k); return b.h >= 160 && b.w >= 160; }) : [];
+      if (rows.length >= 3 && rows.reduce((n, k) => n + box(k).h, 0) > Math.min(r.h, maxH - r.y) * .5 && rows.every((k, i) => !i || box(k).y >= box(rows[i - 1]).y + box(rows[i - 1]).h * .8)) { rows.forEach(split); return; }
+      if (r.w >= W * .4 && r.h >= 30 || (r.h >= 160 && r.w >= 160 && el.parentElement && box(el.parentElement).h > 2400)) out.push(el);
     };
     split(document.body);
     return out.filter(e => !out.some(o => o !== e && o.contains(e))).sort((a, b) => box(a).y - box(b).y).slice(0, 45);
@@ -45,8 +50,8 @@ export function inspect({ maxH, maxParts }) {
   function nameSection(e, i, n) {
     if (sides.includes(e)) return ['Sidebar', 'A tall menu down one side of the page'];
     const t = e.localName, r = box(e), id = (e.id + ' ' + e.className).toString().toLowerCase();
-    const cv = e.localName === 'canvas' ? e : [...e.querySelectorAll('canvas')].find(c => box(c).w * box(c).h > r.w * r.h * .6);
-    if (cv && words(e).length < 40) return is3d(cv) ? ['3D scene', 'A WebGL canvas. The browser sees it as one picture'] : ['Canvas', 'A drawing made by script'];
+    const cv = art(e) ? e : [...e.querySelectorAll('canvas,[data-td-live]')].find(c => box(c).w * box(c).h > r.w * r.h * .6);
+    if (cv && words(e).length < 40) return drawing(cv);
     if (t === 'footer' || (i === n - 1 && /footer/.test(id)) || (i === n - 1 && e.querySelector('footer'))) return ['Footer', 'A footer at the end of the page'];
     if (r.y < 160 && r.h < 170 && (/^(header|nav)$/.test(t) || e.querySelector('nav') || e.querySelectorAll('a').length > 2)) return ['Navbar', 'A row of links at the top of the page'];
     if (e.querySelector('h1') || (i < 2 && r.y < 160 && r.h > 300)) return ['Hero', 'The section that holds the main heading'];
@@ -57,13 +62,16 @@ export function inspect({ maxH, maxParts }) {
     if (e.querySelector('img,picture,svg,video')) return ['Feature', 'Text beside a picture'];
     return ['Section', 'A block across the page'];
   }
-  const is3d = c => /webgl|webgpu/.test(c.__td || '');
+  const is3d = c => /webgl|webgpu/.test(c.__td || '') || c.dataset?.tdLive === 'webgl' || c.dataset?.tdLive === 'painted';
+  /* A live drawing, or the picture that took its place */
+  const art = e => e.localName === 'canvas' || !!e.dataset?.tdLive;
+  const drawing = e => e.dataset?.tdLive === 'painted' ? ['Live background', 'Painted live by a script, many times a second'] : is3d(e) ? ['3D scene', 'Drawn live by a script, many times a second'] : ['Canvas', 'Drawn live by a script'];
 
   /* ---- Smaller parts inside a section ---- */
   function namePart(e) {
     const t = e.localName, s = read(e), r = box(e), txt = words(e), filled = solid(s['background-color']) || s['background-image'] !== 'none', edged = parseFloat(s['border-top']) > 0;
     if (r.w < 24 || r.h < 11) return null;
-    if (t === 'canvas') return is3d(e) ? ['3D scene', 'A WebGL canvas. The browser sees it as one picture'] : ['Canvas', 'A drawing made by script'];
+    if (art(e)) return drawing(e);
     if (t === 'video') return ['Video', 'A video, frozen on one frame'];
     if (/^(img|picture|svg)$/.test(t)) return r.w > 56 && r.h > 40 ? ['Picture', 'An image or illustration'] : null;
     if (t === 'form') return ['Form', 'A form people fill in'];
@@ -81,7 +89,7 @@ export function inspect({ maxH, maxParts }) {
 
   const parts = [], els = [];
   const add = (el, parent, depth, [name, why]) => { const r = depth ? shown(el) : box(el); parts.push({ parent, depth, name, why, x: Math.max(0, r.x), y: Math.max(0, r.y), w: Math.min(W, r.x + r.w) - Math.max(0, r.x), h: Math.min(maxH, r.y + r.h) - Math.max(0, r.y) }); els.push(el); return parts.length - 1; };
-  const LEAF = /^(Logo|Links|Picture|Button|Text|Heading|Main heading|Text field|Video|Canvas|3D scene)$/;
+  const LEAF = /^(Logo|Links|Picture|Button|Text|Heading|Main heading|Text field|Video|Canvas|3D scene|Live background)$/;
   /* Some sites draw the same text twice, one copy over the other. Keep one; hide the other with it. */
   const twins = [];
   const twin = (r, name, depth, el) => parts.some((q, i) => q.depth === depth && q.name === name && els[i] !== el && Math.min(q.x + q.w, r.x + r.w) - Math.max(q.x, r.x) > .85 * Math.max(q.w, r.w) && Math.min(q.y + q.h, r.y + r.h) - Math.max(q.y, r.y) > .85 * Math.max(q.h, r.h));
@@ -96,7 +104,7 @@ export function inspect({ maxH, maxParts }) {
       if (r.w < 8 || r.h < 8) continue;
       if (hit && (r.w < full.w * .3 || r.h < full.h * .3)) continue; // scrolled out of sight
       if (hit && parts.length >= 1500) continue;
-      const drawn = /^(canvas|video)$/.test(k.localName);
+      const drawn = k.localName === 'video' || art(k);
       const same = hit && !drawn && r.w > p.w * .96 && r.h > p.h * .96;
       if (!hit || same || (depth === 2 && !LEAF.test(hit[0]))) { if (k.localName !== 'svg') walk(k, parent, depth); continue; }
       if (twin(r, hit[0], depth, k)) { twins.push([k, depth]); continue; }
@@ -106,12 +114,18 @@ export function inspect({ maxH, maxParts }) {
     }
   };
   const tops = sections();
+  /* Asked only where the sections are, before anything is photographed */
+  if (bands) {
+    frame.remove(); let end = -99, n = 0; document.querySelectorAll('[data-td-band]').forEach(e => e.removeAttribute('data-td-band'));
+    for (const e of tops) { const b = box(e); if (b.h < 160 || b.y < end - 60) continue; end = b.y + b.h; e.setAttribute('data-td-band', n++); }
+    return n;
+  }
   /* Tall side menus sit beside the sections, not between them */
   const sides = [...document.body.querySelectorAll('aside,nav,div,section')].filter(e => { const r = box(e); return r.w > 110 && r.w < W * .4 && r.h > 560 && (r.x < 5 || r.x + r.w > W - 5) && seen(e) && e.querySelectorAll('a').length > 3 && !tops.some(t => t.contains(e)); }).filter((e, i, a) => !a.some(o => o !== e && o.contains(e))).slice(0, 2);
   tops.push(...sides);
   tops.forEach((el, i) => add(el, -1, 0, nameSection(el, i, tops.length)));
   /* Side menus first: they must not run out of room after a long page */
-  tops.map((el, i) => [el, i]).sort((a, b) => sides.includes(b[0]) - sides.includes(a[0])).forEach(([el, i]) => { if (!/^(3D scene|Canvas)$/.test(parts[i].name)) walk(el, i, 1); });
+  tops.map((el, i) => [el, i]).sort((a, b) => sides.includes(b[0]) - sides.includes(a[0])).forEach(([el, i]) => { if (!/^(3D scene|Canvas|Live background)$/.test(parts[i].name)) walk(el, i, 1); });
   /* Too many parts to lift smoothly. First leave the smallest ones attached to their cards, from the bottom up;
      if that isn't enough, end the page where the parts end. */
   const keepOnly = ok => { const at = [], P = [], L = []; parts.forEach((p, i) => { const k = ok(p, i) && (p.parent < 0 || at[p.parent] >= 0); at[i] = k ? P.length : -1; if (k) { if (p.parent >= 0) p.parent = at[p.parent]; P.push(p); L.push(els[i]); } }); parts.splice(0, Infinity, ...P); els.splice(0, Infinity, ...L); };
@@ -154,6 +168,11 @@ export function inspect({ maxH, maxParts }) {
   });
   frame.remove();
   parts.push(...extra);
+  /* Every section gets its own stretch of the scenery behind it */
+  for (const e of pinned) {
+    const b = box(e), [name, why] = drawing(e); e.setAttribute('data-td', '1'); e.setAttribute('data-td-under', '');
+    parts.filter(p => !p.depth && !p.side && !p.over).forEach(p => { const y = Math.max(p.y, b.y), end = Math.min(p.y + p.h, b.y + b.h, maxH), x = Math.max(p.x, b.x), right = Math.min(p.x + p.w, b.x + b.w); if (end - y > 60 && right - x > 60 && parts.length < maxParts + 40) parts.push({ parent: parts.indexOf(p), depth: 1, under: true, name, why, x, y, w: right - x, h: end - y, filled: false, radius: '0px', colours: [], scenery: true, rows: [['Size', Math.round(b.w) + ' × ' + Math.round(e.dataset.tdSeen || b.h) + ' px, and it stays in view as you scroll']] }); });
+  }
   const bottom = Math.max(...parts.filter(p => !p.depth).map(p => p.y + p.h), 0);
   return { title: document.title, width: W, height: Math.min(maxH, Math.ceil(bottom)), full: document.documentElement.scrollHeight, parts };
 }
