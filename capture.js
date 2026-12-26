@@ -266,6 +266,7 @@ async function once(url, dir, say, follow, run = {}) {
     for (const [i, m] of Object.entries(moves || {})) if (data.parts[i]) data.parts[i].motion = m;
     /* What scripts move, from a second visit with motion switched on */
     const more = await scripted(ctx, page, url, { maxH: data.height, late: Date.now() - (run.start || Date.now()), say }).catch(e => { console.log('Watching the scripts:', e.message.split('\n')[0]); return null; });
+    if (more) console.log(`Scripts move ${Object.keys(more).length} parts.`);
     for (const [i, m] of Object.entries(more || {})) if (data.parts[i]) { const l = data.parts[i].motion ??= []; for (const x of m) if (l.length < 8 && !l.some(y => y.text === x.text)) l.push(x); }
     const extra = data.grab && await soon(page.evaluate(grabMotion), 11000); if (extra) Object.assign(data.grab, extra);
     data.fonts = Object.keys(sheets).concat(asked).filter(u => /^https:\/\/fonts\.googleapis\.com\/css/.test(u)).filter((u, i, a) => a.indexOf(u) === i).slice(0, 5);
@@ -316,7 +317,7 @@ async function portrait(page, dir, say, run) {
   const pics = []; for (const c of list) { const p = await ask(join, { n: c.n, maxH: MAX_H, bands: c.pin ? bands : null }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, ...p }); }
   run.live = { pics, clips: [] };
   /* Films. The first screen matters most, then the drawings with a place of their own, then the rest of the way down */
-  if (!await ask(() => window.__tdClock.busy)) return;
+  if (!await ask(async () => { await window.__tdClock.step(16, false); return window.__tdClock.busy; })) return;
   const seen = c => pics.find(p => p.n === c.n)?.src, main = pinned.filter(seen), todo = [...main.map(c => [c, bands[0].y]), ...own.filter(seen).map(c => [c, beside(c)]), ...bands.slice(1).flatMap(d => main.slice(0, 1).map(c => [c, d.y]))].slice(0, ONLINE ? 3 : 8);
   if (cost > 120 && !soft && todo.length) { await ask(soften, { on: true }); }
   for (const [c, y] of todo) {

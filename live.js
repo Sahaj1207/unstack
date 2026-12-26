@@ -12,10 +12,16 @@ export function clock() {
   window.requestAnimationFrame = f => { frames.set(++id, f); ask(); return id; };
   window.cancelAnimationFrame = i => { frames.delete(i); };
   const ask = () => { if (!held && !asked) { asked = true; raf(tick); } };
-  const run = quiet => { const all = [...frames.values()], t = time(); frames.clear(); skip = quiet; count++; for (const f of all) try { f(t); } catch (e) { setTimeout(() => { throw e; }); } skip = false; };
+  /* Some sites finish drawing, or ask for their next frame, a moment after their turn. So a turn is over only when the page has really gone quiet */
+  const moment = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+  const run = quiet => { const all = [...frames.values()], t = time(); frames.clear(); skip = quiet; count++; for (const f of all) try { f(t); } catch (e) { setTimeout(() => { throw e; }); } };
   /* Drawing without a graphics card can take a second or more. So after a slow picture the page's own work goes on
      (loading, fading, counting) while the next few pictures are left out, and the browser never gets stuck. */
-  const tick = () => { asked = false; if (held) return; const t0 = real(), draw = t0 >= free; run(!draw); if (draw && drawn.size) { finish(); cost = real() - t0; free = cost > 60 ? real() + Math.min(cost * 4, 6000) : 0; } if (frames.size) ask(); };
+let closing = null; const close = () => { const c = closing; closing = null; c?.(); };
+  const tick = () => {
+    asked = false; if (held) return; close(); const t0 = real(), draw = t0 >= free; run(!draw);
+    closing = () => { if (draw && drawn.size) { finish(); cost = real() - t0; free = cost > 60 ? real() + Math.min(cost * 4, 6000) : 0; } skip = false; if (frames.size) ask(); }; moment().then(close);
+  };
 
   /* Only pictures that are drawn again and again are ever left out. Something painted once, such as a texture, always goes through. */
   const state = new WeakMap(), drawn = new Set(), of = gl => { let s = state.get(gl); if (!s) state.set(gl, s = { to: null, seen: new WeakMap(), screen: { n: 0, last: -1 } }); return s; };
@@ -37,7 +43,7 @@ export function clock() {
     get cost() { return cost; }, get busy() { return frames.size > 0; }, real, native: () => new Promise(r => { const t = setTimeout(r, 400); raf(() => { clearTimeout(t); r(); }); }),
     hold() { if (!held) { at = time(); held = true; } }, go() { if (held) { behind = real() - at; held = false; ask(); } },
     /* Move the page's time on by some milliseconds. draw: really draw, and say how long it took */
-    step(ms, draw) { at += ms; const t0 = real(); run(!draw); if (draw) finish(); else drawn.clear(); return real() - t0; },
+    async step(ms, draw) { close(); at += ms; const t0 = real(); run(!draw); for (let i = 0; i < 6; i++) { await moment(); if (frames.size) break; } if (draw) finish(); else drawn.clear(); skip = false; return real() - t0; },
   };
 }
 
@@ -58,8 +64,8 @@ export function canvases({ maxH }) {
 /* Go to one place on the page, let everything that follows the scroll catch up, and draw it properly */
 export async function visit({ y, settle = 1500, draw = true, once = false }) {
   const k = window.__tdClock; if (!k) return 0; k.hold(); scrollTo(0, y); await k.native(); await k.native();
-  for (let part = 0; part < 3; part++) { for (let t = 0; t < settle / 3; t += 33) k.step(33, false); await k.native(); }
-  if (!draw) return 0; if (!once) k.step(16, true); return k.step(16, true); // drawn twice: some scenes build a picture on the one before
+  for (let part = 0; part < 3; part++) { for (let t = 0; t < settle / 3; t += 33) await k.step(33, false); await k.native(); }
+  if (!draw) return 0; if (!once) await k.step(16, true); return k.step(16, true); // drawn twice: some scenes build a picture on the one before
 }
 
 /* Keep what one canvas shows right now, and where on the page that is */
@@ -99,10 +105,10 @@ const src = s.pic, sh = src.height, rim = want => Math.min(want, 150 * z, tall);
 }
 
 /* Fewer dots make a film much cheaper to draw. Many sites follow the screen's own sharpness, so ask for half of it. */
-export function soften({ on }) {
+export async function soften({ on }) {
   const k = window.__tdClock, size = () => [...document.querySelectorAll('canvas')].reduce((n, c) => n + c.width * c.height, 0), was = size();
   try { if (on) Object.defineProperty(window, 'devicePixelRatio', { get: () => .5, configurable: true }); else delete window.devicePixelRatio; } catch { }
-  dispatchEvent(new Event('resize')); for (let i = 0; i < 4; i++) k.step(33, false); return size() / was;
+  dispatchEvent(new Event('resize')); for (let i = 0; i < 4; i++) await k.step(33, false); return size() / was;
 }
 
 /* Film a canvas: a sheet of small pictures, a tenth of a second apart */
@@ -111,9 +117,9 @@ export function film({ n, count, fps, wide }) {
   const w = Math.round(Math.min(wide, r.width)), h = Math.max(1, Math.round(w * r.height / r.width)), cols = Math.max(1, Math.min(count, Math.floor(4000 / w))), s = document.createElement('canvas'); s.width = cols * w; s.height = Math.ceil(count / cols) * h;
   const g = s.getContext('2d'); window.__tdFilm = { s, g, c, w, h, cols, i: 0, count, fps }; return { w, h, cols, top: r.top + scrollY, left: r.left + scrollX, W: r.width, H: r.height };
 }
-export function shootFilm({ ms }) {
+export async function shootFilm({ ms }) {
   const k = window.__tdClock, f = window.__tdFilm, t0 = k.real();
-  while (f.i < f.count && k.real() - t0 < ms) { k.step(1000 / f.fps, true); f.g.drawImage(f.c, f.i % f.cols * f.w, Math.floor(f.i / f.cols) * f.h, f.w, f.h); f.i++; }
+  while (f.i < f.count && k.real() - t0 < ms) { await k.step(1000 / f.fps, true); f.g.drawImage(f.c, f.i % f.cols * f.w, Math.floor(f.i / f.cols) * f.h, f.w, f.h); f.i++; }
   return f.i;
 }
 export function endFilm() {

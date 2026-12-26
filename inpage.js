@@ -39,7 +39,7 @@ export function inspect({ maxH, maxParts, bands }) {
       if (el === document.body || (!whole && stacked.length >= 2 && r.h > 420) || (!whole && big.length === 1 && box(big[0]).h > r.h * .85 && !solid(read(el)['background-color']))) { (el === document.body ? kids.filter(k => box(k).w >= W * .4) : big).forEach(split); return; }
       /* A very tall block made of narrow blocks, one under the other: those are the sections */
       const rows = r.h > 2400 && !whole ? kids.filter(k => { const b = box(k); return b.h >= 160 && b.w >= 160; }) : [];
-      if (rows.length >= 3 && rows.reduce((n, k) => n + box(k).h, 0) > r.h * .5 && rows.every((k, i) => !i || box(k).y >= box(rows[i - 1]).y + box(rows[i - 1]).h * .8)) { rows.forEach(split); return; }
+      if (rows.length >= 3 && rows.reduce((n, k) => n + box(k).h, 0) > Math.min(r.h, maxH - r.y) * .5 && rows.every((k, i) => !i || box(k).y >= box(rows[i - 1]).y + box(rows[i - 1]).h * .8)) { rows.forEach(split); return; }
       if (r.w >= W * .4 && r.h >= 30 || (r.h >= 160 && r.w >= 160 && el.parentElement && box(el.parentElement).h > 2400)) out.push(el);
     };
     split(document.body);
