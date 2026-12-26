@@ -11,7 +11,7 @@ import { listen, record, stroll, gather, place } from './motion.js';
 import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 
 const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5, VIEW = 860;
-const JAM = ONLINE ? 150000 : 330000; // by then a page's 3D has to be done, or it is opened again without it
+const JAM = ONLINE ? 155000 : 330000; // by then a page's 3D has to be done, or it is opened again without it
 let browser;
 const launch = async () => {
   /* Online every capture gets its own browser: one left over from an earlier visit may be half closed */
@@ -293,7 +293,7 @@ async function portrait(page, dir, say, run) {
   await ask(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin')));
   const beside = c => Math.max(0, Math.round(c.y - Math.max(0, VIEW - c.h) / 2)), bands = live.bands, N = bands.length;
   /* Every section has its own view of the scene, so a page with many of them may take longer, as long as the rest still fits */
-  if (ONLINE && N > 6) T = Math.max(T, Math.min(90000, 50000 + (N - 6) * 7000, JAM - 10000 - (Date.now() - run.start)));
+  if (ONLINE && N > 6) T = Math.max(T, Math.min(98000, 50000 + (N - 6) * 8000, JAM - 10000 - (Date.now() - run.start)));
   const take = async (c, band) => { const p = await ask(keep, { n: c.n, band }).catch(() => null); if (p) (live.kept[c.n] ??= []).push(p); };
   say('Photographing the live drawing');
   /* The opening of a scene (a fade, a camera flying in) plays first, without being drawn */
@@ -303,11 +303,12 @@ async function portrait(page, dir, say, run) {
     const once = cost > 700;
     /* Extremely slow: the first screen is sharp, the rest is drawn with fewer dots */
     if (cost > 1500 && N > 1) { await ask(soften, { on: true }); a = Date.now(); await ask(visit, { y: bands[1].y, once }); for (const c of pinned) await take(c, 1); each = Date.now() - a; soft = true; }
-    /* Too slow for every stop? Then visit fewer, evenly spread */
-    const can = Math.max(2, Math.floor(Math.min(T * .6, left() - T * .3) / (once && !soft ? each * .6 : each))), go = N <= can ? bands.map((_, i) => i) : [...new Set(Array.from({ length: can }, (_, i) => Math.round(i * (N - 1) / (can - 1))))];
-    for (const i of go.slice(1)) {
-      if (soft && i === 1) continue; if (left() < T * .25) break;
-      say(`Photographing the live drawing: stop ${go.indexOf(i) + 1} of ${go.length}`);
+    /* Plenty of time: go down the page in order. Tight: always take the stop furthest from the ones already seen, so
+       whatever is left out when time runs out lies next to one that isn't. */
+    const roomy = (left() - T * .3) / (once && !soft ? each * .6 : each) > N * 1.5, seen = new Set(soft ? [0, 1] : [0]);
+    while (seen.size < N && left() > T * .25) {
+      const far = i => Math.min(...[...seen].map(k => Math.abs(k - i))), rest = bands.map((_, i) => i).filter(i => !seen.has(i)), i = roomy ? rest[0] : rest.reduce((a, b) => far(b) > far(a) ? b : a);
+      seen.add(i); say(`Photographing the live drawing: stop ${seen.size} of ${N}`);
       await ask(visit, { y: bands[i].y, once }); for (const c of pinned) await take(c, i);
     }
   }
