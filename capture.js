@@ -216,6 +216,7 @@ async function once(url, dir, say, follow, run = {}) {
       const pics = (run.live?.pics || []).map(p => ({ ...p, painted: run.painted && p.live === 'webgl' }));
       await page.evaluate(settleIn, { pics }).catch(e => console.log('Placing the pictures:', e.message.split('\n')[0]));
     }
+    if (process.env.VERCEL_ENV === 'preview' || process.env.DBG) console.log(await page.evaluate(() => { const out = []; (function go(e, d) { if (d > 6 || out.length > 90) return; for (const k of e.children) { if (/^(script|style|link|noscript|template)$/.test(k.localName)) continue; const r = k.getBoundingClientRect(), s = getComputedStyle(k); out.push('.'.repeat(d) + k.localName + '#' + k.id + '.' + String(k.className?.baseVal ?? k.className).slice(0, 30) + ' ' + [r.x, r.y, r.width, r.height].map(Math.round) + ' ' + s.position + ' ' + s.display + ' ' + s.visibility + ' o' + s.opacity); if (!/^(h\d|p|a|button|ul|svg)$/.test(k.localName)) go(k, d + 1); } })(document.body, 0); return out.join('\n'); }));
     await still();
     const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
     if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
@@ -286,13 +287,13 @@ async function portrait(page, dir, say, run) {
   const ask = (f, a) => safe(page.evaluate(f, a));
   await ask(() => window.__tdClock.hold());
   const list = await ask(canvases, { maxH: MAX_H }); if (!list.length) return;
-  const t0 = Date.now(), T = ONLINE ? 42000 : 120000, left = () => T - (Date.now() - t0), long = Math.min(MAX_H, await ask(() => document.documentElement.scrollHeight));
+  const t0 = Date.now(), T = ONLINE ? 50000 : 120000, left = () => T - (Date.now() - t0), long = Math.min(MAX_H, await ask(() => document.documentElement.scrollHeight));
   const pinned = list.filter(c => c.pin), own = list.filter(c => !c.pin), bands = [];
   if (pinned.length) {
     /* One view for each section, taken when that section fills the window. Very tall sections get several. */
     let end = 0; const blocks = (await ask(inspect, { maxH: MAX_H, bands: true }).catch(() => [])).filter(([a, b]) => { if (a < end - 60) return false; end = b; return true; });
     if (!blocks.length) blocks.push([0, long]); blocks[0][0] = 0; blocks.at(-1)[1] = Math.max(blocks.at(-1)[1], long); blocks.forEach((d, i) => { if (i) d[0] = blocks[i - 1][1]; });
-    for (const [a, b] of blocks) { const n = Math.max(1, Math.round((b - a) / 1150)), h = (b - a) / n; for (let i = 0; i < n; i++) bands.push({ a: a + h * i, b: a + h * (i + 1), join: i > 0 }); }
+    for (const [a, b] of blocks) { const n = Math.max(1, Math.round((b - a) / 1000)), h = (b - a) / n; for (let i = 0; i < n; i++) bands.push({ a: a + h * i, b: a + h * (i + 1), join: i > 0 }); }
     for (const d of bands) d.y = Math.round(Math.min(Math.max(0, (d.a + d.b - VIEW) / 2), Math.max(0, long - VIEW)));
   }
   await ask(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin')));
@@ -314,7 +315,7 @@ async function portrait(page, dir, say, run) {
     }
   }
   for (const c of own) { if (left() < T * .25) break; cost = Math.max(cost, await ask(visit, { y: beside(c), settle: 600 })); await ask(keep, { n: c.n, band: 0 }); }
-  const pics = []; for (const c of list) { const p = await ask(join, { n: c.n, maxH: MAX_H, bands: c.pin ? bands : null }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, ...p }); }
+  const pics = []; for (const c of list) { const p = await ask(join, { n: c.n, maxH: MAX_H, bands: c.pin ? bands : null, free: c.pin === 'fixed' }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, ...p }); }
   run.live = { pics, clips: [] };
   /* Films. The first screen matters most, then the drawings with a place of their own, then the rest of the way down */
   if (!await ask(async () => { await window.__tdClock.step(16, false); return window.__tdClock.busy; })) return;
@@ -345,7 +346,7 @@ async function scripted(ctx, first, url, { maxH, late, say }) {
     const end = new Promise((_, no) => setTimeout(() => no(new Error('the second visit took too long')), ms + 14000)); end.catch(() => {});
     return await Promise.race([end, (async () => {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12000 }); await page.waitForTimeout(300);
-      await page.evaluate(stroll, { maxH, ms }); const list = await page.evaluate(gather);
+      await page.evaluate(stroll, { maxH, ms }); const list = await page.evaluate(gather); if (process.env.VERCEL_ENV === 'preview' || process.env.DBG) console.log('MOVES ' + JSON.stringify(await page.evaluate(() => ({ tracks: __tdLog.tracks.size, ready: __tdLog.ready.length, opened: __tdLog.opened, now: performance.now(), scrolls: __tdLog.scrolls.length, h: document.documentElement.scrollHeight }))) + '\n' + list.slice(0, 40).map(m => `${m.on} ${m.at.slice(-60)} "${m.text}" ${m.ms} ${JSON.stringify(m.frames[0]).slice(0, 90)}`).join('\n'));
       return await first.evaluate(`${place}(${JSON.stringify(list)})`);
     })()]);
   } finally { await page.close().catch(() => {}); }

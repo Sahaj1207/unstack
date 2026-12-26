@@ -78,12 +78,12 @@ export function keep({ n, band }) {
 }
 
 /* One long picture out of all the stops: every stretch of the page gets the view that belongs to it */
-export function join({ n, maxH, bands }) {
+export function join({ n, maxH, bands, free }) {
   const all = (window.__tdKept?.[n] || []).sort((a, b) => a.top - b.top); if (!all.length) return null;
   const one = !bands?.length, w = all[0].w, h = all[0].h, z = one ? all[0].pic.width / w : 1, spots = one ? [{ ...all[0], a: all[0].top, b: Math.min(maxH, all[0].top + h) }] : bands.map((d, i) => {
     /* Stretches that were left out borrow the nearest view */
     const own = all.find(s => s.band === i), s = own || (n => n && { ...n, top: d.y })(all.reduce((a, b) => !a || Math.abs(b.band - i) < Math.abs(a.band - i) ? b : a, null));
-    return s && { ...s, a: Math.max(d.a, s.top - h * .6), b: Math.min(d.b, s.top + h * 1.6), join: d.join };
+    return s && { ...s, a: free ? d.a : Math.max(d.a, s.top), b: free ? d.b : Math.min(d.b, s.top + h), join: d.join };
   }).filter(s => s && s.b - s.a > 20 && s.top < s.b && s.top + h > s.a);
   if (!spots.length) return null;
   const top = Math.max(0, spots[0].a), end = spots.at(-1).b, c = document.createElement('canvas'); c.width = Math.round(w * z); c.height = Math.max(1, Math.round((end - top) * z));
