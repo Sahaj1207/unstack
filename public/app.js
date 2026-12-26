@@ -270,7 +270,7 @@ function rollFilms() {
 /* What to say about a part that a script draws */
 function filmRow(p) {
   if (!LIVE.test(p.name)) return [];
-  const c = films.find(f => f.p === p)?.c, li = el('li', {}, el('div', {}, el('b', { textContent: c ? 'Moves all the time' : 'Kept as a picture' }), el('span', { textContent: c ? `A ${((c.n - Math.min(4, c.n >> 2)) / c.fps).toFixed(1)} s film of it, played in a loop` : films.length ? 'Another part of this site shows it moving' : 'It was still, or too heavy to film here' })));
+  const c = films.find(f => f.p === p)?.c, li = el('li', {}, el('div', {}, el('b', { textContent: c ? 'Moves all the time' : 'Kept as a picture' }), el('span', { textContent: c ? `A ${((c.n - Math.min(4, c.n >> 2)) / c.fps).toFixed(1)} s film of it, played in a loop` : p.scenery && films.some(f => f.c.pin) ? 'Another part of this site shows it moving' : 'It stood still, or was too heavy to film here' })));
   if (c) { const b = el('button'), name = () => { b.textContent = filmsOn ? 'Pause' : 'Play'; b.setAttribute('aria-label', `${b.textContent} the film`); }; name(); b.onclick = () => { filmsOn = !filmsOn; name(); rollFilms(); }; li.append(b); }
   return [el('h3', { textContent: 'Motion' }), el('ul', { className: 'moves' }, li)];
 }

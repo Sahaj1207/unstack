@@ -11,6 +11,7 @@ import { listen, record, stroll, gather, place } from './motion.js';
 import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 
 const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5, VIEW = 860;
+const JAM = ONLINE ? 150000 : 330000; // by then a page's 3D has to be done, or it is opened again without it
 let browser;
 const launch = async () => {
   /* Online every capture gets its own browser: one left over from an earlier visit may be half closed */
@@ -158,7 +159,7 @@ async function once(url, dir, say, follow, run = {}) {
     let flatOnly = false, c3 = await page.evaluate(census).catch(() => null);
     if (run.flat) c3 = null;
     else if (c3?.scenes || await big3d()) {
-      run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 140000 : 330000) - (Date.now() - run.start)));
+      run.timer = setTimeout(run.jam, Math.max(5000, JAM - (Date.now() - run.start)));
       /* A loading screen can sit still while the real world downloads or is being unpacked. So "finished" needs:
          no new objects, no file still downloading, and a page that answers quickly. A scene with only a few objects
          is probably still a loading screen, so it has to stay quiet for longer. */
@@ -215,7 +216,6 @@ async function once(url, dir, say, follow, run = {}) {
       await page.evaluate(visit, { y: 0, settle: run.flat ? 0 : 900, draw: false }).catch(() => {});
       await dress(page, run).catch(e => console.log('Placing the pictures:', e.message.split('\n')[0]));
     }
-    if (process.env.VERCEL_ENV === 'preview' || process.env.DBG) console.log(await page.evaluate(() => { const out = []; (function go(e, d) { if (d > 6 || out.length > 90) return; for (const k of e.children) { if (/^(script|style|link|noscript|template)$/.test(k.localName)) continue; const r = k.getBoundingClientRect(), s = getComputedStyle(k); out.push('.'.repeat(d) + k.localName + '#' + k.id + '.' + String(k.className?.baseVal ?? k.className).slice(0, 30) + ' ' + [r.x, r.y, r.width, r.height].map(Math.round) + ' ' + s.position + ' ' + s.display + ' ' + s.visibility + ' o' + s.opacity); if (!/^(h\d|p|a|button|ul|svg)$/.test(k.localName)) go(k, d + 1); } })(document.body, 0); return out.join('\n'); }));
     await still();
     const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
     if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
@@ -286,10 +286,12 @@ async function portrait(page, dir, say, run) {
   const ask = (f, a) => safe(page.evaluate(f, a));
   await ask(() => window.__tdClock.hold());
   const list = await ask(canvases, { maxH: MAX_H }); if (!list.length) return;
-  const t0 = Date.now(), T = ONLINE ? 50000 : 120000, left = () => T - (Date.now() - t0), pinned = list.filter(c => c.pin), own = list.filter(c => !c.pin), live = run.live = { list, bands: [], kept: {}, clips: [], reach: 0 };
+  let T = ONLINE ? 50000 : 120000; const t0 = Date.now(), left = () => T - (Date.now() - t0), pinned = list.filter(c => c.pin), own = list.filter(c => !c.pin), live = run.live = { list, bands: [], kept: {}, clips: [], reach: 0 };
   if (pinned.length) await stops(ask, live);
   await ask(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin')));
   const beside = c => Math.max(0, Math.round(c.y - Math.max(0, VIEW - c.h) / 2)), bands = live.bands, N = bands.length;
+  /* Every section has its own view of the scene, so a page with many of them may take longer, as long as the rest still fits */
+  if (ONLINE && N > 6) T = Math.max(T, Math.min(90000, 50000 + (N - 6) * 7000, JAM - 10000 - (Date.now() - run.start)));
   const take = async (c, band) => { const p = await ask(keep, { n: c.n, band }).catch(() => null); if (p) (live.kept[c.n] ??= []).push(p); };
   say('Photographing the live drawing');
   /* The opening of a scene (a fade, a camera flying in) plays first, without being drawn */
@@ -343,7 +345,7 @@ async function stops(ask, live) {
 /* Give the page its final shape for the photos: no empty runways, and pictures in place of the live drawings */
 async function dress(page, run) {
   const live = run.live; if (!live) return page.evaluate(settleIn, { pics: [] });
-  if (live.bands.length) { if (run.flat) await page.evaluate(inspect, { maxH: 1e6, bands: true }); await page.evaluate(tidy); await page.evaluate(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin'))); }
+  if (live.bands.length) { if (run.flat) { await page.evaluate(canvases, { maxH: MAX_H }); await page.evaluate(inspect, { maxH: 1e6, bands: true }); } await page.evaluate(tidy); await page.evaluate(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin'))); }
   if (run.flat) await page.evaluate(giveBack, { kept: live.kept });
   const pics = [];
   for (const c of live.list) { const p = await page.evaluate(join, { n: c.n, maxH: MAX_H, bands: c.pin ? live.bands : null, free: c.pin === 'fixed' }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, painted: run.painted && c.live === 'webgl', ...p }); }
@@ -365,7 +367,7 @@ async function scripted(ctx, first, url, { maxH, late, say }) {
     const end = new Promise((_, no) => setTimeout(() => no(new Error('the second visit took too long')), ms + 14000)); end.catch(() => {});
     return await Promise.race([end, (async () => {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12000 }); await page.waitForTimeout(300);
-      await page.evaluate(stroll, { maxH, ms }); const list = await page.evaluate(gather); if (process.env.VERCEL_ENV === 'preview' || process.env.DBG) console.log('MOVES ' + JSON.stringify(await page.evaluate(() => ({ tracks: __tdLog.tracks.size, ready: __tdLog.ready.length, opened: __tdLog.opened, now: performance.now(), scrolls: __tdLog.scrolls.length, h: document.documentElement.scrollHeight }))) + '\n' + list.slice(0, 40).map(m => `${m.on} ${m.at.slice(-60)} "${m.text}" ${m.ms} ${JSON.stringify(m.frames[0]).slice(0, 90)}`).join('\n'));
+      await page.evaluate(stroll, { maxH, ms }); const list = await page.evaluate(gather);
       return await first.evaluate(`${place}(${JSON.stringify(list)})`);
     })()]);
   } finally { await page.close().catch(() => {}); }
