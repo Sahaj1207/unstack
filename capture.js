@@ -59,6 +59,7 @@ export async function capture(url, dir, say = () => {}) {
 }
 
 async function once(url, dir, say, follow, run = {}) {
+  const TT = t => console.log('T', ((Date.now() - run.start) / 1000).toFixed(1), t, Math.round(process.constrainedMemory?.() / 1e6) || '', Math.round(process.availableMemory?.() / 1e6)); run.TT = TT;
   const b = await launch(); await polite();
   const ctx = await b.newContext({ viewport: { width: WIDTH, height: VIEW }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false }).catch(async e => { await shut(b); throw e; });
   try {
@@ -200,7 +201,7 @@ async function once(url, dir, say, follow, run = {}) {
         run.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped }; // kept even if the page has to be opened again
       }
     }
-    say('Finding the parts');
+    TT('model done'); say('Finding the parts');
     /* From here on the page must not change: the parts are measured once, then photographed several times.
        Animations jump to their end, pictures appear at once, and the page's own scripts are switched off. */
     const cdp = await ctx.newCDPSession(page).catch(() => null);
@@ -211,9 +212,9 @@ async function once(url, dir, say, follow, run = {}) {
       await Promise.race([Promise.allSettled([...document.images].filter(i => i.complete && i.naturalWidth).map(i => i.decode())), new Promise(r => setTimeout(r, 5000))]);
     }).catch(() => {});
     /* Live drawings would go on for ever, and without a graphics card a screenshot can wait for ever. Put their pictures in their place. */
-    const drawn = await page.evaluate(() => document.querySelectorAll('canvas').length).catch(() => 0);
+    TT('images'); const drawn = await page.evaluate(() => document.querySelectorAll('canvas').length).catch(() => 0);
     if (drawn) {
-      await page.evaluate(visit, { y: 0, settle: run.flat ? 0 : 900, draw: false }).catch(() => {});
+      TT('visit'); await page.evaluate(visit, { y: 0, settle: run.flat ? 0 : 900, draw: false }).catch(() => {}); TT('visited');
       await dress(page, run).catch(e => console.log('Placing the pictures:', e.message.split('\n')[0]));
     }
     await still();
@@ -234,7 +235,7 @@ async function once(url, dir, say, follow, run = {}) {
     await page.waitForTimeout(300);
     stop();
     /* The code of every part, read while nothing moves */
-    data.grab = await Promise.race([page.evaluate(grab).catch(e => { console.log('Copying the code:', e.message.split('\n')[0]); return null; }), new Promise(r => setTimeout(r, 25000, null))]);
+    TT('inspected'); data.grab = await Promise.race([page.evaluate(grab).catch(e => { console.log('Copying the code:', e.message.split('\n')[0]); return null; }), new Promise(r => setTimeout(r, 25000, null))]);
     /* Very tall pages are photographed at normal size: at 1.5x they pass the browser's picture limit */
     const sharp = data.height <= 6000;
     /* In tiles, because one giant picture of a long page needs a lot of memory */
@@ -242,7 +243,7 @@ async function once(url, dir, say, follow, run = {}) {
     data.over = data.parts.some(p => p.over); data.under = data.parts.some(p => p.under);
     let shot = 0; const shots = 3 + !!data.over + !!data.under;
     const shoot = async (name, hide) => {
-      say(`Photographing layer ${++shot} of ${shots}`);
+      TT('layer'); say(`Photographing layer ${++shot} of ${shots}`);
       await page.evaluate(css => {
         let t = document.getElementById('td-hide'); if (!t) { t = document.createElement('style'); t.id = 'td-hide'; document.documentElement.append(t); }
         t.textContent = css; void document.documentElement.offsetHeight;
@@ -345,12 +346,12 @@ async function stops(ask, live) {
 /* Give the page its final shape for the photos: no empty runways, and pictures in place of the live drawings */
 async function dress(page, run) {
   const live = run.live; if (!live) return page.evaluate(settleIn, { pics: [] });
-  if (live.bands.length) { if (run.flat) { await page.evaluate(canvases, { maxH: MAX_H }); await page.evaluate(inspect, { maxH: 1e6, bands: true }); } await page.evaluate(tidy); await page.evaluate(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin'))); }
+  if (live.bands.length) { if (run.flat) { await page.evaluate(canvases, { maxH: MAX_H }); await page.evaluate(inspect, { maxH: 1e6, bands: true }); } run.TT('tidy'); await page.evaluate(tidy); run.TT('tidied'); await page.evaluate(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin'))); }
   if (run.flat) await page.evaluate(giveBack, { kept: live.kept });
   const pics = [];
   for (const c of live.list) { const p = await page.evaluate(join, { n: c.n, maxH: MAX_H, bands: c.pin ? live.bands : null, free: c.pin === 'fixed' }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, painted: run.painted && c.live === 'webgl', ...p }); }
   for (const k of live.clips) k.y = Math.round(k.band >= 0 ? live.bands[k.band].top : pics.find(p => p.n === k.canvas)?.y || 0);
-  await page.evaluate(settleIn, { pics });
+  run.TT('joined'); await page.evaluate(settleIn, { pics }); run.TT('settled');
   /* Sections further down may have asked for their pictures only just now */
   await page.evaluate(async max => { const t = Date.now(); while (Date.now() - t < 3000 && [...document.images].some(i => !i.complete && i.getBoundingClientRect().top + scrollY < max)) await new Promise(r => setTimeout(r, 150)); }, MAX_H);
 }
