@@ -21,7 +21,8 @@ function ready(id) {
   else {
     r = (async () => {
       const data = await (await fetch(urlOf(id, 'site.json'))).json(), v = mine.has(id) || early.has(id) ? '' : '?' + data.made;
-      return { data, layers: await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data))) };
+      const clips = await Promise.all((data.clips || []).map(async c => ({ ...c, sheet: await photo(urlOf(id, c.file) + v).catch(() => null) })));
+      return { data, clips, layers: await Promise.all(['0', '1', '2', data.over && 'over', data.under && 'under'].map(n => n && layer(id, n, v, data))) };
     })();
     r.catch(() => loaded.delete(id));
   }
@@ -72,11 +73,11 @@ function softShadow(cls, w, h, radius, blur, ink) {
 }
 async function open(id, burst = true) {
   const my = ++turn;
-  const { data, layers: [l0, l1, l2, over, under] } = await ready(id);
+  const { data, clips, layers: [l0, l1, l2, over, under] } = await ready(id);
   if (my !== turn) return false;
   scene.replaceChildren(); roomColour(l2, data.width, data.height); site = data; siteId = id; sel = hot = null;
   if (!sites.some(s => s.id === id)) sites.push({ id, title: new URL(data.url).hostname.replace(/^www\./, ''), parts: data.parts.length });
-  parts = data.parts.map((d, i) => ({ ...d, y0: d.y, i, kids: [], cx: d.x + d.w / 2 - data.width / 2, cy: d.y + d.h / 2 - data.height / 2 }));
+  parts = data.parts.map((d, i) => ({ ...d, y0: d.y, i, kids: [], x0: d.x, cx: d.x + d.w / 2 - data.width / 2, cy: d.y + d.h / 2 - data.height / 2 }));
   for (const p of parts) { p.parent = p.parent < 0 ? null : parts[p.parent]; p.parent?.kids.push(p); }
   let drops = 0;
   parts.forEach((p, i) => {
@@ -93,6 +94,7 @@ async function open(id, burst = true) {
     div('ring', n, 'transform:translateZ(1px)');
     Object.assign(p, { x: p.cx, y: p.cy, z: 0, f: 0, k: 1, vx: 0, vy: 0, vz: 0, vf: 0, stiff: 150 - ((i * 37) % 60) });
   });
+  showFilms(clips);
   veil = div('', scene); veil.id = 'veil';
   want.tilt = want.spin = cam.tilt = cam.spin = 0; want.zoom = 1; want.px = want.py = 0; plan(); setE(0); targets(); for (const p of parts) { p.x = p.tx; p.y = p.ty; } Object.assign(cam, fit()); list();
   if (burst) setTimeout(() => { if (my === turn && E === 0 && !mode) setE(1, true); }, calm ? 0 : my > 1 ? 250 : 800);
@@ -240,6 +242,39 @@ function builtTab() {
   return [...kinds.flatMap(k => [el('h3', { textContent: k }), el('ul', { className: 'built' }, ...site.built.filter(b => b.kind === k).map(b => el('li', {}, el('b', { textContent: b.name + (b.version ? ' ' + b.version : '') }), el('span', { textContent: b.why }))))]), el('p', { className: 'miss', textContent: 'Only tools that leave a clear mark are listed. A site can hide others inside its own code.' })];
 }
 
+/* ---------- Films: live drawings keep moving on the stage ---------- */
+let films = [], filmClock = 0, filmsOn = !calm;
+const LIVE = /^(3D scene|Live background|Canvas)$/;
+function showFilms(clips) {
+  clearInterval(filmClock); films = [];
+  for (const c of clips.filter(c => c.sheet)) {
+    const over = p => Math.max(0, Math.min(p.x0 + p.w, c.x + c.w) - Math.max(p.x0, c.x)) * Math.max(0, Math.min(p.y0 + p.h, c.y + c.h) - Math.max(p.y0, c.y)), live = parts.filter(p => LIVE.test(p.name) && over(p) > 0);
+    /* Scenery shows through several sections; any other drawing has one place of its own */
+    for (const p of c.pin ? live.filter(p => p.scenery) : live.filter(p => !p.scenery).sort((a, b) => over(b) / (b.w * b.h) - over(a) / (a.w * a.h)).slice(0, 1)) {
+      const s = el('canvas', { width: c.fw, height: c.fh, className: 'film' + (c.pin ? ' soft' : '') }); s.style.cssText = `left:${c.x - p.x0}px;top:${c.y - p.y0}px;width:${c.w}px;height:${c.h}px`; s.hidden = true;
+      p.node.querySelector('.face').append(s); (p.films ??= []).push(s); films.push({ c, p, s, g: s.getContext('2d') });
+    }
+  }
+  if (films.length) filmClock = setInterval(rollFilms, 1000 / Math.max(...clips.map(c => c.fps)));
+}
+function rollFilms() {
+  if (raf || document.hidden || mode) return; // never while the stage itself is moving
+  const t = performance.now() / 1000;
+  for (const { c, p, s, g } of films) {
+    const open = sel && (p === sel || p.parent === sel), on = filmsOn && (sel ? open : E > .5); if (s.hidden === on) s.hidden = !on; if (!on) continue;
+    /* The last few frames melt into the first ones, so the loop has no jump */
+    const lap = Math.min(4, c.n >> 2), len = c.n - lap, i = Math.floor(t * c.fps) % len, put = (n, a) => { g.globalAlpha = a; g.drawImage(c.sheet, n % c.cols * c.fw, Math.floor(n / c.cols) * c.fh, c.fw, c.fh, 0, 0, c.fw, c.fh); };
+    if (i === s.at) continue; s.at = i; g.globalAlpha = 1; g.clearRect(0, 0, c.fw, c.fh); if (i < lap) { put(len + i, 1); put(i, (i + 1) / (lap + 1)); } else put(i, 1);
+  }
+}
+/* What to say about a part that a script draws */
+function filmRow(p) {
+  if (!LIVE.test(p.name)) return [];
+  const c = films.find(f => f.p === p)?.c, li = el('li', {}, el('div', {}, el('b', { textContent: c ? 'Moves all the time' : 'Kept as a picture' }), el('span', { textContent: c ? `A ${((c.n - Math.min(4, c.n >> 2)) / c.fps).toFixed(1)} s film of it, played in a loop` : films.length ? 'Another part of this site shows it moving' : 'It was still, or too heavy to film here' })));
+  if (c) { const b = el('button'), name = () => { b.textContent = filmsOn ? 'Pause' : 'Play'; b.setAttribute('aria-label', `${b.textContent} the film`); }; name(); b.onclick = () => { filmsOn = !filmsOn; name(); rollFilms(); }; li.append(b); }
+  return [el('h3', { textContent: 'Motion' }), el('ul', { className: 'moves' }, li)];
+}
+
 /* ---------- Motion: plays a part's own animation on the stage ---------- */
 let playing = [];
 function play(p, m) {
@@ -253,13 +288,15 @@ function play(p, m) {
     const own = q === p ? frames : frames.map(({ boxShadow, ...r }) => r); try { playing.push(f.animate(own, opts)); } catch { try { playing.push(f.animate(own, { ...opts, easing: 'ease' })); } catch { } }
   }
 }
-const WHEN = { load: 'When it appears', hover: 'When you point at it', script: 'Moved by a script' };
+const WHEN = { load: 'When it appears', hover: 'When you point at it', script: 'Moved by a script', scroll: 'When it scrolls into view', scrub: 'Tied to the scroll' };
 function motion(p) {
   if (!p.motion?.length) return [];
   return [el('h3', { textContent: 'Motion' }), el('ul', { className: 'moves' }, ...p.motion.map(m => {
-    const li = el('li', {}, el('div', {}, el('b', { textContent: m.text }), el('span', { textContent: WHEN[m.on] + (m.inside ? ', on something inside' : '') })));
-    if (m.frames.some(f => f.transform || f.opacity !== undefined || f.filter || f['box-shadow'])) { const b = el('button', { textContent: 'Play' }); b.setAttribute('aria-label', 'Play: ' + m.text); b.onclick = () => play(p, m); li.append(b); }
-    return li;
+    const li = el('li', {}, el('div', {}, el('b', { textContent: m.text }), el('span', { textContent: WHEN[m.on] + (m.inside ? ', on something inside' : '') }))), act = el('div', { className: 'act' });
+    if (m.frames.some(f => f.transform || f.opacity !== undefined || f.filter || f['box-shadow'])) { const b = el('button', { textContent: 'Play' }); b.setAttribute('aria-label', 'Play: ' + m.text); b.onclick = () => play(p, m); act.append(b); }
+    /* Copied parts already carry their own CSS animations. Movement from scripts is handed over here, rewritten as CSS */
+    if (m.css && m.copy) { const b = el('button', { className: 'plain', textContent: 'Copy CSS' }); b.setAttribute('aria-label', 'Copy as CSS: ' + m.text); b.onclick = () => copy(b, m.css.replaceAll('NAME', p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))); act.append(b); }
+    if (act.childElementCount) li.append(act); return li;
   }))];
 }
 
@@ -311,10 +348,10 @@ function detail(p) {
   const dl = el('dl', {}, ...[...p.rows, ...(p.kids.length ? [['Inside', [...new Set(p.kids.map(k => k.name))].join(', ')]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
   const drawn = /^(3D scene|Live background|Canvas|Video)$/.test(p.name), part = !drawn && site.grab ? cut(site, p, siteName()) : null, usable = part && !part.big, acts = [];
   if (usable) { const go = el('button', { className: 'go', textContent: 'Open in playground' }); go.onclick = () => enterLab(p, part); acts.push(adder(() => part, go)); }
-  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' || p.name === 'Live background' ? burst3d() : []), ...acts, dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...motion(p)];
+  const out = [back, el('h2', { textContent: p.title || p.name }), el('p', { className: 'why', textContent: (p.title ? p.name + '. ' : '') + p.why + '.' }), ...(p.name === '3D scene' || p.name === 'Live background' ? burst3d() : []), ...acts, dl, el('div', { className: 'sw' }, ...p.colours.map(h => swatch(h))), ...filmRow(p), ...motion(p)];
   if (usable) out.push(codeBox(p, () => part).box);
   else if (p.code && !p.code.big) out.push(el('p', { className: 'miss hint', textContent: 'This site was captured before parts could be copied exactly. Capture it again for the playground and better code.' }), codeBox(p, null, olderCode(p)).box);
-  else out.push(el('p', { className: 'miss', textContent: part?.big || p.code?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : drawn && !/Video/.test(p.name) ? 'A script draws this, so there is no HTML or CSS to copy.' : 'There is no code to copy for this part.' }));
+  else out.push(el('p', { className: 'miss', textContent: part?.big || p.code?.big ? 'This part is too large to copy in one go. Open one of the parts inside it.' : drawn && !/Video/.test(p.name) ? 'A script draws this live, dot by dot. It isn’t made of HTML or CSS, so there is no code to copy.' : 'There is no code to copy for this part.' }));
   side.replaceChildren(...out); side.scrollTop = 0;
 }
 /* ---------- Save picture ---------- */
@@ -361,7 +398,7 @@ let model = null, visit3d = 0;
 const host = $('#model');
 function burst3d() {
   if (site.painted) return [el('p', { className: 'why', textContent: 'Its live background is painted by code (a shader) on a flat sheet. There are no 3D objects to take apart, so here is the page itself.' })];
-  if (!site.model) return site.heavy ? [el('p', { className: 'why', textContent: 'Its 3D scene was too heavy to copy here, so only the page is shown. Unstack can try harder when you run it on your own computer.' })] : [];
+  if (!site.model) return site.heavy ? [el('p', { className: 'why', textContent: films.length ? 'Its 3D scene is too heavy to take apart here, so it is shown as pictures and short films.' : parts.some(p => LIVE.test(p.name)) ? 'Its 3D scene is too heavy to take apart here, so it is shown as a picture.' : 'Its 3D scene was too heavy to copy here, so only the page is shown.' })] : [];
   const b = el('button', { className: 'big3d' }, el('b', { textContent: 'Take the 3D scene apart' }), el('span', { textContent: `${site.model.objects} objects found in its Three.js scene` }));
   b.onclick = enterModel; return [b];
 }
@@ -439,7 +476,7 @@ const say = (t, bad) => { note.textContent = t; note.classList.toggle('bad', !!b
 const waitBox = $('#wait'); let waiting = false, done = 0, goal = 0, creep = 0;
 function far(t) {
   const n = t.match(/layer (\d+) of (\d+)/); let a = 0;
-  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/too heavy/.test(t)) a = 50; else if (/3D scene/.test(t)) a = 34; else if (/^Finding/.test(t)) a = 46; else if (/^Reading/.test(t)) a = 90; else if (n) a = 50 + 38 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
+  if (/^Opening/.test(t)) a = 8; else if (/^Scrolling/.test(t)) a = 22; else if (/too heavy/.test(t)) a = 50; else if (/^Filming/.test(t)) a = 42; else if (/live drawing/.test(t)) a = 38; else if (/3D scene/.test(t)) a = 32; else if (/^Finding/.test(t)) a = 46; else if (/^Reading/.test(t)) a = 88; else if (/^Watching/.test(t)) a = 90; else if (n) a = 50 + 38 * (n[1] - 1) / n[2]; else if (/^Bringing/.test(t)) a = 94;
   if (a > done) { done = a; } goal = Math.min(98, done + (n ? 42 / n[2] : 12));
 }
 function wait(on, shot) {
@@ -447,7 +484,7 @@ function wait(on, shot) {
   waiting = on; waitBox.hidden = !on; stage.classList.toggle('waiting', on); clearInterval(creep);
   if (on) { done = 2; goal = 8; $('#shot').hidden = true; $('#shot').removeAttribute('src'); $('#fill').style.transform = 'scaleX(.02)'; creep = setInterval(() => { done += (goal - done) * .03; $('#fill').style.transform = `scaleX(${done / 100})`; }, 250); }
 }
-const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '6'; const old = sites; sites = (await r.json()).filter(s => !gone.has(s.id)); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
+const refresh = async () => { const r = await fetch('/api/sites'); stale = r.headers.get('X-Teardown') !== '7'; const old = sites; sites = (await r.json()).filter(s => !gone.has(s.id)); for (const s of old) if (!sites.some(x => x.id === s.id)) sites.push(s); };
 let stale = false;
 const OLD = 'An older copy of the server is still running. Close every black window, then double-click start.bat once.';
 /* A site that is one big 3D scene: its flat picture says little, so go straight to the objects */
@@ -481,7 +518,7 @@ async function take(url, fresh = false) {
     }
     if (id && got['site.json']) {
       for (const u of Object.values(mine.get(id) || {})) URL.revokeObjectURL(u);
-      const type = { json: 'application/json', jpg: 'image/jpeg', bin: 'application/octet-stream' };
+      const type = { json: 'application/json', jpg: 'image/jpeg', webp: 'image/webp', bin: 'application/octet-stream' };
       mine.set(id, Object.fromEntries(Object.entries(got).map(([n, bits]) => [n, URL.createObjectURL(new Blob(bits.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0))), { type: type[n.split('.').pop()] }))])));
       sites = sites.filter(s => s.id !== id);
     }

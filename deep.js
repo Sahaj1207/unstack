@@ -4,7 +4,7 @@
 /* Notes every animation a script starts, from the moment the page opens */
 export function watch() {
   const was = Element.prototype.animate; if (!was) return;
-  Element.prototype.animate = function (frames, opts) { try { const l = this.__tdMoves ??= []; if (l.length < 4) l.push([JSON.parse(JSON.stringify(frames)), typeof opts === 'number' ? { duration: opts } : { duration: +opts?.duration || 0, easing: String(opts?.easing || ''), iterations: String(opts?.iterations ?? 1) }]); } catch { } return was.call(this, frames, opts); };
+  Element.prototype.animate = function (frames, opts) { try { const l = this.__tdMoves ??= []; if (l.length < 4) l.push([JSON.parse(JSON.stringify(frames)), typeof opts === 'number' ? { duration: opts, t: performance.now() } : { t: performance.now(), duration: +opts?.duration || 0, easing: String(opts?.easing || ''), iterations: String(opts?.iterations ?? 1) }]); } catch { } return was.call(this, frames, opts); };
 }
 
 /* Only names what leaves a clear mark on the page, and says what that mark was */
@@ -109,8 +109,9 @@ export function motionOf(sheets) {
   const cap = s => s[0].toUpperCase() + s.slice(1);
 
   const parts = [...document.querySelectorAll('[data-td-i]')], at = new Map(parts.map(e => [e, +e.dataset.tdI])), res = {};
-  const give = (i, m) => { const l = res[i] ??= []; if (l.length < 4 && !l.some(x => x.text === m.text && x.on === m.on)) l.push(m); };
+  const give = (i, m) => { const l = res[i] ??= []; if (l.length < 6 && !l.some(x => x.text === m.text && x.on === m.on)) l.push(m); };
   const near = e => { for (let p = e; p; p = p.parentElement) if (at.has(p)) return p; return null; };
+  window.__tdTell = { words, cap, say, near, at, clean };
   /* Animations in the stylesheet, and ones started by scripts */
   for (const e of [...document.querySelectorAll('body *')].slice(0, 6000)) {
     if (late()) break; const home = near(e); if (!home) continue;

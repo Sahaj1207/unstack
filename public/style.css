@@ -170,3 +170,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* An empty mashup has nothing to burst or spin */
 #stage.blank #bar{visibility:hidden}
 @media (max-height:520px) and (min-width:560px){#side .pieces li{grid-template-columns:minmax(0,1fr) repeat(3,40px)}#side .pieces .make{grid-area:2/1/3/-1}#side .views button{font-size:14px;white-space:nowrap;padding:0 4px}#side .views.tabs{flex-wrap:wrap}}
+/* Films of live drawings, laid over their own picture */
+#scene .face canvas.film{position:absolute;max-width:none}#scene .face canvas.film[hidden]{display:none}
+#scene .face canvas.soft{-webkit-mask-image:linear-gradient(#0000,#000 9%,#000 91%,#0000);mask-image:linear-gradient(#0000,#000 9%,#000 91%,#0000)}
+#side .moves .act{display:flex;gap:6px;flex:none}#side .moves li:has(.plain){flex-wrap:wrap}#side .moves li:has(.plain)>:first-child{flex:1 1 100%}#side .moves button.plain{background:var(--panel,#fff);color:inherit;box-shadow:inset 0 0 0 1px #8885}

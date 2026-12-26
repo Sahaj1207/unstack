@@ -6,9 +6,11 @@ import { inspect } from './inpage.js';
 import { hook, census, extract } from './scene3d.js';
 import { grab, grabMotion } from './grab.js';
 import { watch, builtWith, motionOf, styleOf } from './deep.js';
+import { clock, canvases, visit, keep, join, soften, film, shootFilm, endFilm, settleIn } from './live.js';
+import { listen, record, stroll, gather, place } from './motion.js';
 import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 
-const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5;
+const WIDTH = 1200, TILE = 1500, MAX_H = ONLINE ? 10000 : 14000, SCALE = ONLINE ? 1 : 1.5, VIEW = 860;
 let browser;
 const launch = async () => {
   /* Online every capture gets its own browser: one left over from an earlier visit may be half closed */
@@ -47,7 +49,7 @@ export async function capture(url, dir, say = () => {}) {
       console.log(`3D too heavy after ${Math.round((Date.now() - run.start) / 1000)} s, opening the page again without it.`);
       say('The 3D scene is too heavy, so carrying on with the page');
       await shut(run.browser);
-      const data = await once(to, dir, say, false, { flat: true, model: run.model, painted: run.painted, meshes: run.meshes });
+      const data = await once(to, dir, say, false, { flat: true, start: run.start, model: run.model, painted: run.painted, meshes: run.meshes, live: run.live });
       return data;
     } finally { clearTimeout(run.timer); }
   };
@@ -57,7 +59,7 @@ export async function capture(url, dir, say = () => {}) {
 
 async function once(url, dir, say, follow, run = {}) {
   const b = await launch(); await polite();
-  const ctx = await b.newContext({ viewport: { width: WIDTH, height: 860 }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false }).catch(async e => { await shut(b); throw e; });
+  const ctx = await b.newContext({ viewport: { width: WIDTH, height: VIEW }, deviceScaleFactor: SCALE, reducedMotion: 'reduce', serviceWorkers: 'block', bypassCSP: true, acceptDownloads: false }).catch(async e => { await shut(b); throw e; });
   try {
     /* Every request the page makes is checked too, not only the first address */
     let settled = false, page, wanted = null;
@@ -72,8 +74,8 @@ async function once(url, dir, say, follow, run = {}) {
     await ctx.routeWebSocket('**/*', async ws => { if (await allowed(ws.url().replace(/^ws/, 'http'))) ws.connectToServer(); else ws.close(); });
     run.browser = b;
     /* 3D still "works" for the page's own code, so nothing in it breaks; it just draws nothing */
-    if (run.flat) await ctx.addInitScript(() => { for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (G) for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) if (G.prototype[k]) G.prototype[k] = () => { }; });
-    await ctx.addInitScript(hook); await ctx.addInitScript(watch);
+    if (run.flat) await ctx.addInitScript(() => { window.__tdFlat = true; });
+    await ctx.addInitScript(clock); await ctx.addInitScript(hook); await ctx.addInitScript(watch); await ctx.addInitScript(listen);
     await ctx.addInitScript(() => {
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (type, o) { this.__td = type; return get.call(this, type, /webgl/.test(type) ? { ...o, preserveDrawingBuffer: true } : o); };
@@ -156,15 +158,15 @@ async function once(url, dir, say, follow, run = {}) {
     let flatOnly = false, c3 = await page.evaluate(census).catch(() => null);
     if (run.flat) c3 = null;
     else if (c3?.scenes || await big3d()) {
-      run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 85000 : 260000) - (Date.now() - run.start)));
+      run.timer = setTimeout(run.jam, Math.max(5000, (ONLINE ? 140000 : 330000) - (Date.now() - run.start)));
       /* A loading screen can sit still while the real world downloads or is being unpacked. So "finished" needs:
          no new objects, no file still downloading, and a page that answers quickly. A scene with only a few objects
          is probably still a loading screen, so it has to stay quiet for longer. */
       say('Waiting for the 3D scene to finish loading');
-      const t0 = Date.now(), LIMIT = ONLINE ? 50000 : 100000; let calm = 0, last = -1;
+      const t0 = Date.now(), LIMIT = ONLINE ? 45000 : 100000; let calm = 0, last = -1;
       while (Date.now() - t0 < LIMIT) {
         await page.waitForTimeout(1000);
-        const q0 = Date.now(); c3 = await page.evaluate(census).catch(() => c3); const lag = Date.now() - q0;
+        const q0 = Date.now(), stuck = setTimeout(run.jam, ONLINE ? 45000 : 120000); c3 = await page.evaluate(census).catch(() => c3); clearTimeout(stuck); const lag = Date.now() - q0 - await page.evaluate(() => window.__tdClock?.cost || 0).catch(() => 0); // one slow picture is not a page still loading
         const n = c3 ? c3.meshes * 1e6 + c3.verts : 0, now = Date.now();
         const open = [...net.open.values()].filter(t => now - t < 45000).length; // ignore connections that never end
         calm = n === last && !open && now - net.last > 1500 && lag < 600 ? calm + 1 : 0; last = n;
@@ -176,41 +178,17 @@ async function once(url, dir, say, follow, run = {}) {
       }
     }
     if (c3?.scenes) console.log(`3D scene: ${c3.meshes} objects after waiting.`), report();
-    if (flatOnly) {
-      await Promise.race([page.evaluate(() => { window.requestAnimationFrame = () => 0; for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (G) for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) if (G.prototype[k]) G.prototype[k] = () => { }; }).catch(() => {}), new Promise(r => setTimeout(r, 20000))]);
-      run.painted = true; c3 = null;
-    }
-    say('Finding the parts');
-    /* From here on the page must not change: the parts are measured once, then photographed several times.
-       Animations jump to their end, pictures appear at once, and the page's own scripts are switched off.
-       (A 3D scene still needs its scripts until it has been copied.) */
-    const cdp = await ctx.newCDPSession(page).catch(() => null);
-    const still = () => cdp?.send('Emulation.setScriptExecutionDisabled', { value: true }).catch(() => {});
-    await page.evaluate(async () => {
-      for (const a of document.getAnimations()) try { a.effect?.getComputedTiming().endTime === Infinity ? a.pause() : a.finish(); } catch { }
-      for (const i of document.images) i.decoding = 'sync';
-      await Promise.race([Promise.allSettled([...document.images].filter(i => i.complete && i.naturalWidth).map(i => i.decode())), new Promise(r => setTimeout(r, 5000))]);
-    }).catch(() => {});
-    if (!c3?.meshes) await still();
-    const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
-    if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
-    if (!data.parts.length) throw new Friendly('I couldn’t find any parts on that page. It may need a sign-in.');
-
-    const backdrop = () => { data.painted = true; for (const p of data.parts) if (p.name === '3D scene') p.name = 'Live background'; };
-    if (run.painted) backdrop();
+    if (flatOnly) { run.painted = true; c3 = null; }
     await mkdir(dir, { recursive: true });
-    /* Copy the real 3D scene, if the site made one with Three.js */
+    if (!run.flat) await portrait(page, dir, say, run).catch(e => { console.log('Photographing the live drawings:', e.message.split('\n')[0]); });
+    /* Copy the real 3D scene, if the site made one with Three.js. The page's own drawing is already on hold. */
     if (c3?.meshes) {
       say('Copying the 3D scene');
-      run.meshes = c3.meshes;
-      /* Stop the site's own redrawing first: without a graphics card it leaves no time for anything else. */
-      const model = await (async () => {
-        await page.evaluate(() => { window.requestAnimationFrame = () => 0; if (window.__tdQuiet) return; window.__tdQuiet = 1; for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (G) for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) if (G.prototype[k]) G.prototype[k] = () => { }; });
-        return page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 });
-      })().catch(e => { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); return null; });
+      run.meshes = c3.meshes; let model = null;
+      try { model = await page.evaluate(extract, { maxVerts: ONLINE ? 350000 : 700000, maxTex: ONLINE ? 12 : 24, texSize: ONLINE ? 512 : 768 }); } catch (e) { console.log('Could not copy the 3D scene:', e.message.split('\n')[0]); }
       /* Many sites only use 3D code to paint a moving background on a flat sheet. That has nothing to take apart. */
       const sheet = p => /shader/i.test(p.material) && p.tex < 0 && (p.shape === 'Plane' || p.tris <= 2);
-      if (model && model.pieces.every(sheet)) { run.painted = true; backdrop(); await page.evaluate(() => { delete window.__tdBin; }); }
+      if (model && model.pieces.every(sheet)) { run.painted = true; await page.evaluate(() => { delete window.__tdBin; }); }
       else if (model) {
         const parts64 = [];
         for (let i = 0; i < model.b64; i += 4e6) parts64.push(await page.evaluate(([a, b]) => window.__tdBin.slice(a, b), [i, i + 4e6]));
@@ -218,27 +196,38 @@ async function once(url, dir, say, follow, run = {}) {
         await writeFile(path.join(dir, 'scene.bin'), Buffer.from(parts64.join(''), 'base64'));
         delete model.b64;
         await writeFile(path.join(dir, 'scene.json'), JSON.stringify(model));
-        data.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped }; run.model = data.model; // kept even if the page has to be opened again
-        /* The objects are safe now. If the rest still jams, don't wait for the full deadline */
-        if (ONLINE && run.timer) { clearTimeout(run.timer); run.timer = setTimeout(run.jam, 12000); }
+        run.model = { objects: model.pieces.length, verts: model.verts, skipped: model.skipped }; // kept even if the page has to be opened again
       }
     }
-    /* 3D and animated canvases redraw forever, and without a graphics card a screenshot can wait for ever.
-       Freeze each one as a still picture, then stop the page's drawing loop. */
+    say('Finding the parts');
+    /* From here on the page must not change: the parts are measured once, then photographed several times.
+       Animations jump to their end, pictures appear at once, and the page's own scripts are switched off. */
+    const cdp = await ctx.newCDPSession(page).catch(() => null);
+    const still = () => cdp?.send('Emulation.setScriptExecutionDisabled', { value: true }).catch(() => {});
+    await page.evaluate(async () => {
+      for (const a of document.getAnimations()) try { a.effect?.getComputedTiming().endTime === Infinity ? a.pause() : a.finish(); } catch { }
+      for (const i of document.images) i.decoding = 'sync';
+      await Promise.race([Promise.allSettled([...document.images].filter(i => i.complete && i.naturalWidth).map(i => i.decode())), new Promise(r => setTimeout(r, 5000))]);
+    }).catch(() => {});
+    /* Live drawings would go on for ever, and without a graphics card a screenshot can wait for ever. Put their pictures in their place. */
+    const drawn = await page.evaluate(() => document.querySelectorAll('canvas').length).catch(() => 0);
+    if (drawn) {
+      await page.evaluate(visit, { y: 0, settle: run.flat ? 0 : 900, draw: false }).catch(() => {});
+      const pics = (run.live?.pics || []).map(p => ({ ...p, painted: run.painted && p.live === 'webgl' }));
+      await page.evaluate(settleIn, { pics }).catch(e => console.log('Placing the pictures:', e.message.split('\n')[0]));
+    }
+    await still();
+    const data = await page.evaluate(inspect, { maxH: MAX_H, maxParts: 260 });
+    if (!data.parts.length && follow) { for (let i = 0; i < 8 && !wanted; i++) await page.waitForTimeout(500); if (wanted) throw new Moved(wanted); }
+    if (!data.parts.length) throw new Friendly('I couldn’t find any parts on that page. It may need a sign-in.');
+
+    if (run.painted) data.painted = true;
+    if (run.model) data.model = run.model;
+    if (run.live?.clips.length) data.clips = run.live.clips;
+    /* Nothing may move between photos */
     await page.evaluate(() => {
-      for (const c of document.querySelectorAll('canvas')) {
-        const r = c.getBoundingClientRect(); if (r.width < 40 || r.height < 40) continue;
-        let src; try { src = c.toDataURL('image/webp', .92); } catch { continue; }
-        /* The picture takes the canvas's exact place: same box, same position rules, same layer */
-        const img = document.createElement('img'), cs = getComputedStyle(c); img.src = src;
-        for (const p of ['position', 'top', 'left', 'right', 'bottom', 'margin', 'z-index', 'transform', 'transform-origin', 'float', 'grid-area', 'flex', 'align-self', 'justify-self', 'border-radius', 'vertical-align']) img.style.setProperty(p, cs.getPropertyValue(p));
-        img.style.display = cs.display === 'inline' ? 'inline-block' : cs.display;
-        img.style.width = r.width + 'px'; img.style.height = r.height + 'px'; img.style.objectFit = 'fill'; img.style.boxSizing = 'border-box';
-        for (const a of c.attributes) if (a.name.startsWith('data-td')) img.setAttribute(a.name, a.value);
-        c.before(img); c.style.setProperty('display', 'none', 'important');
-      }
       window.requestAnimationFrame = () => 0;
-      for (let i = setTimeout(() => { }, 0); i > 0; i--) { clearTimeout(i); clearInterval(i); } // nothing may move between photos
+      for (let i = setTimeout(() => { }, 0); i > 0; i--) { clearTimeout(i); clearInterval(i); }
       document.querySelectorAll('video').forEach(v => v.pause());
     }).catch(() => {});
     await still();
@@ -266,7 +255,7 @@ async function once(url, dir, say, follow, run = {}) {
     await shoot('1', ['[data-td="2"]']);
     await shoot('2', []);
     clearTimeout(run.timer);
-    if (run.flat) { if (run.painted) backdrop(); else if (run.model) data.model = run.model; else data.heavy = run.meshes || 1; }
+    if (run.flat && !run.painted && !run.model) data.heavy = run.meshes || 1;
     stop();
     /* The photos are done, so now the page can be read more deeply. If any of this fails, the capture is still good. */
     say('Reading how it moves and what it is built with');
@@ -275,6 +264,9 @@ async function once(url, dir, say, follow, run = {}) {
     await soon(page.evaluate(() => { document.getElementById('td-calm')?.remove(); }), 3000);
     const moves = await soon(page.evaluate(motionOf, sheets), 14000);
     for (const [i, m] of Object.entries(moves || {})) if (data.parts[i]) data.parts[i].motion = m;
+    /* What scripts move, from a second visit with motion switched on */
+    const more = await scripted(ctx, page, url, { maxH: data.height, late: Date.now() - (run.start || Date.now()), say }).catch(e => { console.log('Watching the scripts:', e.message.split('\n')[0]); return null; });
+    for (const [i, m] of Object.entries(more || {})) if (data.parts[i]) { const l = data.parts[i].motion ??= []; for (const x of m) if (l.length < 8 && !l.some(y => y.text === x.text)) l.push(x); }
     const extra = data.grab && await soon(page.evaluate(grabMotion), 11000); if (extra) Object.assign(data.grab, extra);
     data.fonts = Object.keys(sheets).concat(asked).filter(u => /^https:\/\/fonts\.googleapis\.com\/css/.test(u)).filter((u, i, a) => a.indexOf(u) === i).slice(0, 5);
     data.built = await soon(page.evaluate(builtWith, landed ? await landed.allHeaders().catch(() => ({})) : {}), 6000);
@@ -283,6 +275,79 @@ async function once(url, dir, say, follow, run = {}) {
     await writeFile(path.join(dir, 'site.json'), JSON.stringify(data));
     return data;
   } finally { if (!ONLINE) await ctx.close().catch(() => {}); if (ONLINE) await shut(b); }
+}
+
+/* Live drawings: a photo at every stop down the page, then short films, as far as the time allows.
+   The page only draws when it is told to, so even a very heavy scene can't jam the browser here. */
+async function portrait(page, dir, say, run) {
+  /* One picture that never comes back means the browser is stuck after all */
+  const safe = job => { let t; const late = new Promise((_, no) => { t = setTimeout(() => { run.jam?.(); no(new Error('one picture took too long')); }, ONLINE ? 30000 : 60000); }); return Promise.race([job, late]).finally(() => clearTimeout(t)); };
+  const ask = (f, a) => safe(page.evaluate(f, a));
+  await ask(() => window.__tdClock.hold());
+  const list = await ask(canvases, { maxH: MAX_H }); if (!list.length) return;
+  const t0 = Date.now(), T = ONLINE ? 42000 : 120000, left = () => T - (Date.now() - t0), long = Math.min(MAX_H, await ask(() => document.documentElement.scrollHeight));
+  const pinned = list.filter(c => c.pin), own = list.filter(c => !c.pin), bands = [];
+  if (pinned.length) {
+    /* One view for each section, taken when that section fills the window. Very tall sections get several. */
+    let end = 0; const blocks = (await ask(inspect, { maxH: MAX_H, bands: true }).catch(() => [])).filter(([a, b]) => { if (a < end - 60) return false; end = b; return true; });
+    if (!blocks.length) blocks.push([0, long]); blocks[0][0] = 0; blocks.at(-1)[1] = Math.max(blocks.at(-1)[1], long); blocks.forEach((d, i) => { if (i) d[0] = blocks[i - 1][1]; });
+    for (const [a, b] of blocks) { const n = Math.max(1, Math.round((b - a) / 1150)), h = (b - a) / n; for (let i = 0; i < n; i++) bands.push({ a: a + h * i, b: a + h * (i + 1), join: i > 0 }); }
+    for (const d of bands) d.y = Math.round(Math.min(Math.max(0, (d.a + d.b - VIEW) / 2), Math.max(0, long - VIEW)));
+  }
+  await ask(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin')));
+  const beside = c => Math.max(0, Math.round(c.y - Math.max(0, VIEW - c.h) / 2));
+  say('Photographing the live drawing');
+  /* The opening of a scene (a fade, a camera flying in) plays first, without being drawn */
+  await ask(visit, { y: 0, settle: 5000, draw: false }); let cost = 0, soft = false;
+  if (bands.length) {
+    let a = Date.now(); cost = await ask(visit, { y: bands[0].y }); for (const c of pinned) await ask(keep, { n: c.n, band: 0 }); let each = Date.now() - a;
+    const once = cost > 700;
+    /* Extremely slow: the first screen is sharp, the rest is drawn with fewer dots */
+    if (cost > 1800 && bands.length > 1) { await ask(soften, { on: true }); a = Date.now(); await ask(visit, { y: bands[1].y, once }); for (const c of pinned) await ask(keep, { n: c.n, band: 1 }); each = Date.now() - a; soft = true; }
+    /* Too slow for every stop? Then visit fewer, evenly spread */
+    const can = Math.max(2, Math.floor(Math.min(T * .55, left() - T * .3) / (once && !soft ? each * .6 : each))), N = bands.length, go = N <= can ? bands.map((_, i) => i) : [...new Set(Array.from({ length: can }, (_, i) => Math.round(i * (N - 1) / (can - 1))))];
+    for (const i of go.slice(1)) {
+      if (soft && i === 1) continue; if (left() < T * .3) break;
+      say(`Photographing the live drawing: stop ${go.indexOf(i) + 1} of ${go.length}`);
+      await ask(visit, { y: bands[i].y, once }); for (const c of pinned) await ask(keep, { n: c.n, band: i });
+    }
+  }
+  for (const c of own) { if (left() < T * .25) break; cost = Math.max(cost, await ask(visit, { y: beside(c), settle: 600 })); await ask(keep, { n: c.n, band: 0 }); }
+  const pics = []; for (const c of list) { const p = await ask(join, { n: c.n, maxH: MAX_H, bands: c.pin ? bands : null }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, ...p }); }
+  run.live = { pics, clips: [] };
+  /* Films. The first screen matters most, then the drawings with a place of their own, then the rest of the way down */
+  if (!await ask(() => window.__tdClock.busy)) return;
+  const seen = c => pics.find(p => p.n === c.n)?.src, main = pinned.filter(seen), todo = [...main.map(c => [c, bands[0].y]), ...own.filter(seen).map(c => [c, beside(c)]), ...bands.slice(1).flatMap(d => main.slice(0, 1).map(c => [c, d.y]))].slice(0, ONLINE ? 3 : 8);
+  if (cost > 120 && !soft && todo.length) { await ask(soften, { on: true }); }
+  for (const [c, y] of todo) {
+    if (left() < 3000) break;
+    say(`Filming the live drawing${todo.length > 1 ? `: ${run.live.clips.length + 1} of ${todo.length}` : ''}`);
+    const slow = await ask(visit, { y, settle: 900, once: cost > 700 }), count = Math.min(28, Math.floor(left() / Math.max(1, slow * 1.15))); if (count < 9) break;
+    const fps = count >= 22 ? 10 : 8, f = await ask(film, { n: c.n, count, fps, wide: ONLINE ? 480 : 640 }); if (!f || f.H < 10) continue;
+    while (await ask(shootFilm, { ms: 1500 }) < count);
+    const got = await ask(endFilm).catch(() => null); if (!got || got.still) continue;
+    const file = `clip-${run.live.clips.length}.webp`; await writeFile(path.join(dir, file), Buffer.from(got.src.split(',')[1], 'base64'));
+    run.live.clips.push({ file, x: Math.round(f.left), y: Math.round(f.top), w: Math.round(f.W), h: Math.round(f.H), fw: f.w, fh: f.h, cols: f.cols, n: got.n, fps, pin: !!c.pin });
+  }
+  console.log(`Live drawings: ${pics.filter(p => p.src).length} pictures, ${run.live.clips.length} films, ${Math.round(cost)} ms to draw one, ${Math.round((Date.now() - t0) / 1000)} s in all.`);
+}
+
+/* The second visit. The first one asks for less motion, so nothing blurs in the photos; some sites then leave their animations out. */
+async function scripted(ctx, first, url, { maxH, late, say }) {
+  if (ONLINE && late > 185000) return null;
+  const worth = await first.evaluate(() => !!(window.__tdAsked || /prefers-reduced-motion|transition|animation/.test(window.__tdCss || '') || window.gsap || document.querySelector('[data-aos],[style*="opacity"],[style*="transform"],[style*="translate"]'))).catch(() => false);
+  if (!worth) return null; say('Watching what its scripts move');
+  const page = await ctx.newPage(), ms = ONLINE ? 11000 : 16000;
+  try {
+    page.on('dialog', d => d.dismiss().catch(() => {})); await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(() => { window.__tdFlat = true; }); await page.addInitScript(record);
+    const end = new Promise((_, no) => setTimeout(() => no(new Error('the second visit took too long')), ms + 14000)); end.catch(() => {});
+    return await Promise.race([end, (async () => {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 12000 }); await page.waitForTimeout(300);
+      await page.evaluate(stroll, { maxH, ms }); const list = await page.evaluate(gather);
+      return await first.evaluate(`${place}(${JSON.stringify(list)})`);
+    })()]);
+  } finally { await page.close().catch(() => {}); }
 }
 /* Drawing 3D without a graphics card can take the whole processor, and then the visitor's connection starves and drops.
    So online the browser gets the lowest priority. Every thread is set, and whatever it starts later inherits it. */
