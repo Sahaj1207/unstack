@@ -279,7 +279,7 @@ function filmRow(p) {
 let playing = [];
 function play(p, m) {
   playing.forEach(a => a.cancel()); playing = [];
-  const ok = /^(transform|opacity|filter|box-shadow)$/, clean = f => Object.fromEntries(Object.entries(f).filter(([k]) => ok.test(k)).map(([k, v]) => [k.replace(/-(\w)/g, (_, c) => c.toUpperCase()), v]));
+  const ok = /^(transform|opacity|filter|box-shadow|clip-path)$/, clean = f => Object.fromEntries(Object.entries(f).filter(([k]) => ok.test(k)).map(([k, v]) => [k.replace(/-(\w)/g, (_, c) => c.toUpperCase()), v]));
   let frames = m.frames.map(f => ({ offset: f.offset, ...clean(f) })); if (m.on === 'hover') { const f = clean(m.frames[0]); frames = [{ offset: 0 }, { offset: .3, ...f }, { offset: .7, ...f }, { offset: 1 }]; }
   const all = []; (function add(q) { all.push(q); q.kids.forEach(add); })(p);
   const time = Math.min(Math.max(m.ms, 120), 6000), opts = m.on === 'hover' ? { duration: time * 2 + 900, easing: 'ease' } : { duration: time, easing: m.ease, iterations: m.loop ? Math.max(1, Math.min(4, Math.ceil(3000 / time))) : 1, direction: m.back ? 'alternate' : 'normal', delay: 150, fill: 'backwards' };
@@ -293,7 +293,7 @@ function motion(p) {
   if (!p.motion?.length) return [];
   return [el('h3', { textContent: 'Motion' }), el('ul', { className: 'moves' }, ...p.motion.map(m => {
     const li = el('li', {}, el('div', {}, el('b', { textContent: m.text }), el('span', { textContent: WHEN[m.on] + (m.inside ? ', on something inside' : '') }))), act = el('div', { className: 'act' });
-    if (m.frames.some(f => f.transform || f.opacity !== undefined || f.filter || f['box-shadow'])) { const b = el('button', { textContent: 'Play' }); b.setAttribute('aria-label', 'Play: ' + m.text); b.onclick = () => play(p, m); act.append(b); }
+    if (m.frames.some(f => f.transform || f.opacity !== undefined || f.filter || f['box-shadow'] || f['clip-path'])) { const b = el('button', { textContent: 'Play' }); b.setAttribute('aria-label', 'Play: ' + m.text); b.onclick = () => play(p, m); act.append(b); }
     /* Copied parts already carry their own CSS animations. Movement from scripts is handed over here, rewritten as CSS */
     if (m.css && m.copy) { const b = el('button', { className: 'plain', textContent: 'Copy CSS' }); b.setAttribute('aria-label', 'Copy as CSS: ' + m.text); b.onclick = () => copy(b, m.css.replaceAll('NAME', p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))); act.append(b); }
     if (act.childElementCount) li.append(act); return li;

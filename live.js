@@ -6,7 +6,7 @@
    slowed down while it loads, stopped, and then drawn one picture at a time. */
 export function clock() {
   const raf = window.requestAnimationFrame.bind(window), real = performance.now.bind(performance), born = Date.now() - real(), frames = new Map();
-  let id = 0, asked = false, held = false, at = 0, behind = 0, skip = false, count = 0, free = 0, cost = 0;
+  let drew = false, id = 0, asked = false, held = false, at = 0, behind = 0, skip = false, count = 0, free = 0, cost = 0;
   const time = () => held ? at : real() - behind;
   performance.now = time; Date.now = () => Math.round(born + time());
   window.requestAnimationFrame = f => { frames.set(++id, f); ask(); return id; };
@@ -40,10 +40,10 @@ let closing = null; const close = () => { const c = closing; closing = null; c?.
   const finish = () => { for (const gl of drawn) try { const two = window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext, T = two ? 0x8CA8 : 0x8D40, old = gl.getParameter(two ? 0x8CAA : 0x8CA6), pack = two && gl.getParameter(0x88ED); if (pack) gl.bindBuffer(0x88EB, null); const B = Object.getPrototypeOf(gl).bindFramebuffer; B.call(gl, T, null); reads.get(two ? WebGL2RenderingContext : WebGLRenderingContext).call(gl, 0, 0, 1, 1, 0x1908, 0x1401, new Uint8Array(4)); B.call(gl, T, old); if (pack) gl.bindBuffer(0x88EB, pack); } catch { } drawn.clear(); };
 
   window.__tdClock = {
-    get cost() { return cost; }, get busy() { return frames.size > 0; }, real, native: () => new Promise(r => { const t = setTimeout(r, 400); raf(() => { clearTimeout(t); r(); }); }),
+    get cost() { return cost; }, get drew() { return drew; }, get busy() { return frames.size > 0; }, real, native: () => new Promise(r => { const t = setTimeout(r, 400); raf(() => { clearTimeout(t); r(); }); }),
     hold() { if (!held) { at = time(); held = true; } }, go() { if (held) { behind = real() - at; held = false; ask(); } },
     /* Move the page's time on by some milliseconds. draw: really draw, and say how long it took */
-    async step(ms, draw) { close(); at += ms; const t0 = real(); run(!draw); for (let i = 0; i < 6; i++) { await moment(); if (frames.size) break; } if (draw) finish(); else drawn.clear(); skip = false; return real() - t0; },
+    async step(ms, draw) { close(); at += ms; const t0 = real(); run(!draw); for (let i = 0; i < 6; i++) { await moment(); if (frames.size && (!draw || drawn.size)) break; } drew = drawn.size > 0; if (draw) finish(); else drawn.clear(); skip = false; return real() - t0; },
   };
 }
 
@@ -65,24 +65,55 @@ export function canvases({ maxH }) {
 export async function visit({ y, settle = 1500, draw = true, once = false }) {
   const k = window.__tdClock; if (!k) return 0; k.hold(); scrollTo(0, y); await k.native(); await k.native();
   for (let part = 0; part < 3; part++) { for (let t = 0; t < settle / 3; t += 33) await k.step(33, false); await k.native(); }
-  if (!draw) return 0; if (!once) await k.step(16, true); return k.step(16, true); // drawn twice: some scenes build a picture on the one before
+  if (!draw) return 0; let slow = 0;
+  /* Many scenes draw only every second frame, so go on until something is really drawn. Then once more: some build a picture on the one before */
+  for (let n = once ? 1 : 2, tries = 0; n && tries < 5; tries++) { slow = Math.max(slow, await k.step(34, true)); if (k.drew) n--; }
+  return slow;
 }
 
-/* Keep what one canvas shows right now, and where on the page that is */
-export function keep({ n, band }) {
+/* Some sections are much taller than the window only to hold still while you scroll: one screen, pinned, with an empty
+   runway behind it. Those are shown once, at the height you really see. */
+function tuck(on) {
+  if (!on) { for (const [e, css] of window.__tdTucked || []) e.style.cssText = css; window.__tdTucked = null; return; }
+  const done = window.__tdTucked = [], set = (e, css) => { done.push([e, e.style.cssText]); e.style.cssText += css; };
+  for (const e of document.querySelectorAll('[data-td-band]')) {
+    const h = e.getBoundingClientRect().height; if (h < innerHeight * 1.35) continue;
+    const pins = [...e.querySelectorAll('*')].slice(0, 400).filter(k => getComputedStyle(k).position === 'sticky' && k.getBoundingClientRect().height > innerHeight * .5); if (pins.length !== 1) continue;
+    const pin = pins[0], tall = pin.getBoundingClientRect().height; if (tall > innerHeight * 1.2) continue;
+    if ([...e.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,a,button,img,video,input')].some(k => !pin.contains(k) && k.getBoundingClientRect().height > 4 && getComputedStyle(k).visibility !== 'hidden')) continue;
+    for (let k = pin.parentElement; k; k = k.parentElement) { set(k, ';height:auto!important;min-height:0!important;max-height:none!important;padding-top:0!important;padding-bottom:0!important'); if (k === e) break; }
+    set(pin, ';position:relative!important;top:0!important;bottom:auto!important;margin-top:0!important;margin-bottom:0!important');
+    if (e.getBoundingClientRect().height > tall * 1.3) set(e, `;height:${tall}px!important;overflow:hidden!important`);
+  }
+}
+/* Where every section is now, and where it will be once the empty runways are gone. Nothing on the page changes yet. */
+export const plan = `(() => { ${tuck}
+  const all = [...document.querySelectorAll('[data-td-band]')].sort((a, b) => a.dataset.tdBand - b.dataset.tdBand), at = e => { const r = e.getBoundingClientRect(); return [r.top + scrollY, r.bottom + scrollY]; }, was = all.map(at);
+  tuck(true); const now = all.map(at), full = document.documentElement.scrollHeight; tuck(false);
+  return { bands: was.map(([oa, ob], i) => ({ oa, ob, a: now[i][0], b: now[i][1], tucked: ob - oa - (now[i][1] - now[i][0]) > 100 })), full, was: document.documentElement.scrollHeight };
+})()`;
+export const tidy = `(() => { ${tuck} tuck(true); })()`;
+
+/* Keep what one canvas shows right now, and where in the window that is */
+export function keep({ n, band = 0 }) {
   const c = document.querySelectorAll('canvas')[n]; if (!c) return null; const r = c.getBoundingClientRect(); if (r.bottom < 40 || r.top > innerHeight - 40 || r.width < 2) return null;
   const k = document.createElement('canvas'), z = Math.min(1.5, Math.max(1, c.width / r.width)); k.width = Math.round(r.width * z); k.height = Math.round(r.height * z);
   try { k.getContext('2d').drawImage(c, 0, 0, k.width, k.height); } catch { return null; }
-  const l = (window.__tdKept ??= {})[n] ??= [], old = l.findIndex(s => s.band === band); if (old >= 0) l.splice(old, 1); l.push({ band, top: r.top + scrollY, left: r.left + scrollX, w: r.width, h: r.height, pic: k });
-  return { top: r.top + scrollY };
+  const l = (window.__tdKept ??= {})[n] ??= [], one = { band, off: r.top, left: r.left + scrollX, w: r.width, h: r.height, pic: k }, old = l.findIndex(s => s.band === band); if (old >= 0) l.splice(old, 1); l.push(one);
+  return { ...one, pic: null, src: k.toDataURL('image/webp', .9) };
+}
+/* The page had to be opened again: hand the pictures from the first time back to it */
+export async function giveBack({ kept }) {
+  window.__tdKept = {};
+  for (const [n, l] of Object.entries(kept)) for (const s of l) { const i = new Image(); i.src = s.src; await i.decode().catch(() => { }); if (!i.naturalWidth) continue; const k = document.createElement('canvas'); k.width = i.naturalWidth; k.height = i.naturalHeight; k.getContext('2d').drawImage(i, 0, 0); (window.__tdKept[n] ??= []).push({ ...s, src: '', pic: k }); }
 }
 
 /* One long picture out of all the stops: every stretch of the page gets the view that belongs to it */
 export function join({ n, maxH, bands, free }) {
-  const all = (window.__tdKept?.[n] || []).sort((a, b) => a.top - b.top); if (!all.length) return null;
-  const one = !bands?.length, w = all[0].w, h = all[0].h, z = one ? all[0].pic.width / w : 1, spots = one ? [{ ...all[0], a: all[0].top, b: Math.min(maxH, all[0].top + h) }] : bands.map((d, i) => {
+  const all = (window.__tdKept?.[n] || []).sort((a, b) => a.band - b.band), c0 = document.querySelectorAll('canvas')[n]; if (!all.length || !c0) return null;
+  const one = !bands?.length, here = c0.getBoundingClientRect().top + scrollY, w = all[0].w, h = all[0].h, z = one ? all[0].pic.width / w : 1, spots = one ? [{ ...all[0], top: here, a: here, b: Math.min(maxH, here + h) }] : bands.map((d, i) => {
     /* Stretches that were left out borrow the nearest view */
-    const own = all.find(s => s.band === i), s = own || (n => n && { ...n, top: d.y })(all.reduce((a, b) => !a || Math.abs(b.band - i) < Math.abs(a.band - i) ? b : a, null));
+    const own = all.find(s => s.band === i) || (free ? all.reduce((a, b) => Math.abs(b.band - i) < Math.abs(a.band - i) ? b : a) : null), s = own && { ...own, top: d.top + own.off };
     return s && { ...s, a: free ? d.a : Math.max(d.a, s.top), b: free ? d.b : Math.min(d.b, s.top + h), join: d.join };
   }).filter(s => s && s.b - s.a > 20 && s.top < s.b && s.top + h > s.a);
   if (!spots.length) return null;

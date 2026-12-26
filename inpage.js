@@ -36,7 +36,8 @@ export function inspect({ maxH, maxParts, bands }) {
       const big = kids.filter(k => { const b = box(k); return b.w >= W * .6 && b.h >= 36; });
       const stacked = big.filter((k, i) => !i || box(k).y >= box(big[i - 1]).y + box(big[i - 1]).h * .5);
       const whole = /^(header|footer|nav|form)$/.test(t) || (/^(section|article)$/.test(t) && r.h < 2600);
-      if (el === document.body || (!whole && stacked.length >= 2 && r.h > 420) || (!whole && big.length === 1 && box(big[0]).h > r.h * .85 && !solid(read(el)['background-color']))) { (el === document.body ? kids.filter(k => box(k).w >= W * .4) : big).forEach(split); return; }
+      const giant = r.h > 2400 && !whole && big.some(k => box(k).h > r.h * .8); // a floating menu lying over the rest of the page
+      if (el === document.body || giant || (!whole && stacked.length >= 2 && r.h > 420) || (!whole && big.length === 1 && box(big[0]).h > r.h * .85 && !solid(read(el)['background-color']))) { (el === document.body ? kids.filter(k => box(k).w >= W * .4) : big).forEach(split); return; }
       /* A very tall block made of narrow blocks, one under the other: those are the sections */
       const rows = r.h > 2400 && !whole ? kids.filter(k => { const b = box(k); return b.h >= 160 && b.w >= 160; }) : [];
       if (rows.length >= 3 && rows.reduce((n, k) => n + box(k).h, 0) > Math.min(r.h, maxH - r.y) * .5 && rows.every((k, i) => !i || box(k).y >= box(rows[i - 1]).y + box(rows[i - 1]).h * .8)) { rows.forEach(split); return; }
@@ -114,7 +115,11 @@ export function inspect({ maxH, maxParts, bands }) {
   };
   const tops = sections();
   /* Asked only where the sections are, before anything is photographed */
-  if (bands) { frame.remove(); return tops.map(box).map(b => [Math.max(0, b.y), Math.min(maxH, b.y + b.h)]).filter(([a, b]) => b - a >= 160); }
+  if (bands) {
+    frame.remove(); let end = -99, n = 0; document.querySelectorAll('[data-td-band]').forEach(e => e.removeAttribute('data-td-band'));
+    for (const e of tops) { const b = box(e); if (b.h < 160 || b.y < end - 60) continue; end = b.y + b.h; e.setAttribute('data-td-band', n++); }
+    return n;
+  }
   /* Tall side menus sit beside the sections, not between them */
   const sides = [...document.body.querySelectorAll('aside,nav,div,section')].filter(e => { const r = box(e); return r.w > 110 && r.w < W * .4 && r.h > 560 && (r.x < 5 || r.x + r.w > W - 5) && seen(e) && e.querySelectorAll('a').length > 3 && !tops.some(t => t.contains(e)); }).filter((e, i, a) => !a.some(o => o !== e && o.contains(e))).slice(0, 2);
   tops.push(...sides);

@@ -6,7 +6,7 @@ import { inspect } from './inpage.js';
 import { hook, census, extract } from './scene3d.js';
 import { grab, grabMotion } from './grab.js';
 import { watch, builtWith, motionOf, styleOf } from './deep.js';
-import { clock, canvases, visit, keep, join, soften, film, shootFilm, endFilm, settleIn } from './live.js';
+import { clock, canvases, visit, plan, tidy, keep, giveBack, join, soften, film, shootFilm, endFilm, settleIn } from './live.js';
 import { listen, record, stroll, gather, place } from './motion.js';
 import { allowed, isPublic, LOCAL, ONLINE, PROXY } from './guard.js';
 
@@ -213,8 +213,7 @@ async function once(url, dir, say, follow, run = {}) {
     const drawn = await page.evaluate(() => document.querySelectorAll('canvas').length).catch(() => 0);
     if (drawn) {
       await page.evaluate(visit, { y: 0, settle: run.flat ? 0 : 900, draw: false }).catch(() => {});
-      const pics = (run.live?.pics || []).map(p => ({ ...p, painted: run.painted && p.live === 'webgl' }));
-      await page.evaluate(settleIn, { pics }).catch(e => console.log('Placing the pictures:', e.message.split('\n')[0]));
+      await dress(page, run).catch(e => console.log('Placing the pictures:', e.message.split('\n')[0]));
     }
     if (process.env.VERCEL_ENV === 'preview' || process.env.DBG) console.log(await page.evaluate(() => { const out = []; (function go(e, d) { if (d > 6 || out.length > 90) return; for (const k of e.children) { if (/^(script|style|link|noscript|template)$/.test(k.localName)) continue; const r = k.getBoundingClientRect(), s = getComputedStyle(k); out.push('.'.repeat(d) + k.localName + '#' + k.id + '.' + String(k.className?.baseVal ?? k.className).slice(0, 30) + ' ' + [r.x, r.y, r.width, r.height].map(Math.round) + ' ' + s.position + ' ' + s.display + ' ' + s.visibility + ' o' + s.opacity); if (!/^(h\d|p|a|button|ul|svg)$/.test(k.localName)) go(k, d + 1); } })(document.body, 0); return out.join('\n'); }));
     await still();
@@ -224,7 +223,7 @@ async function once(url, dir, say, follow, run = {}) {
 
     if (run.painted) data.painted = true;
     if (run.model) data.model = run.model;
-    if (run.live?.clips.length) data.clips = run.live.clips;
+    if (run.live?.clips.length) data.clips = run.live.clips.filter(c => c.y < data.height - 60);
     /* Nothing may move between photos */
     await page.evaluate(() => {
       window.requestAnimationFrame = () => 0;
@@ -266,9 +265,9 @@ async function once(url, dir, say, follow, run = {}) {
     const moves = await soon(page.evaluate(motionOf, sheets), 14000);
     for (const [i, m] of Object.entries(moves || {})) if (data.parts[i]) data.parts[i].motion = m;
     /* What scripts move, from a second visit with motion switched on */
-    const more = await scripted(ctx, page, url, { maxH: data.height, late: Date.now() - (run.start || Date.now()), say }).catch(e => { console.log('Watching the scripts:', e.message.split('\n')[0]); return null; });
+    const more = await scripted(ctx, page, url, { maxH: Math.max(data.height, run.live?.reach || 0), late: Date.now() - (run.start || Date.now()), say }).catch(e => { console.log('Watching the scripts:', e.message.split('\n')[0]); return null; });
     if (more) console.log(`Scripts move ${Object.keys(more).length} parts.`);
-    for (const [i, m] of Object.entries(more || {})) if (data.parts[i]) { const l = data.parts[i].motion ??= []; for (const x of m) if (l.length < 8 && !l.some(y => y.text === x.text)) l.push(x); }
+    for (const [i, m] of Object.entries(more || {})) if (data.parts[i]) { const l = data.parts[i].motion ??= []; for (const x of m) { const y = l.find(y => x.text.startsWith(y.text)); if (y) y.text = x.text; else if (l.length < 8) l.push(x); } }
     const extra = data.grab && await soon(page.evaluate(grabMotion), 11000); if (extra) Object.assign(data.grab, extra);
     data.fonts = Object.keys(sheets).concat(asked).filter(u => /^https:\/\/fonts\.googleapis\.com\/css/.test(u)).filter((u, i, a) => a.indexOf(u) === i).slice(0, 5);
     data.built = await soon(page.evaluate(builtWith, landed ? await landed.allHeaders().catch(() => ({})) : {}), 6000);
@@ -287,51 +286,71 @@ async function portrait(page, dir, say, run) {
   const ask = (f, a) => safe(page.evaluate(f, a));
   await ask(() => window.__tdClock.hold());
   const list = await ask(canvases, { maxH: MAX_H }); if (!list.length) return;
-  const t0 = Date.now(), T = ONLINE ? 50000 : 120000, left = () => T - (Date.now() - t0), long = Math.min(MAX_H, await ask(() => document.documentElement.scrollHeight));
-  const pinned = list.filter(c => c.pin), own = list.filter(c => !c.pin), bands = [];
-  if (pinned.length) {
-    /* One view for each section, taken when that section fills the window. Very tall sections get several. */
-    let end = 0; const blocks = (await ask(inspect, { maxH: MAX_H, bands: true }).catch(() => [])).filter(([a, b]) => { if (a < end - 60) return false; end = b; return true; });
-    if (!blocks.length) blocks.push([0, long]); blocks[0][0] = 0; blocks.at(-1)[1] = Math.max(blocks.at(-1)[1], long); blocks.forEach((d, i) => { if (i) d[0] = blocks[i - 1][1]; });
-    for (const [a, b] of blocks) { const n = Math.max(1, Math.round((b - a) / 1000)), h = (b - a) / n; for (let i = 0; i < n; i++) bands.push({ a: a + h * i, b: a + h * (i + 1), join: i > 0 }); }
-    for (const d of bands) d.y = Math.round(Math.min(Math.max(0, (d.a + d.b - VIEW) / 2), Math.max(0, long - VIEW)));
-  }
+  const t0 = Date.now(), T = ONLINE ? 50000 : 120000, left = () => T - (Date.now() - t0), pinned = list.filter(c => c.pin), own = list.filter(c => !c.pin), live = run.live = { list, bands: [], kept: {}, clips: [], reach: 0 };
+  if (pinned.length) await stops(ask, live);
   await ask(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin')));
-  const beside = c => Math.max(0, Math.round(c.y - Math.max(0, VIEW - c.h) / 2));
+  const beside = c => Math.max(0, Math.round(c.y - Math.max(0, VIEW - c.h) / 2)), bands = live.bands, N = bands.length;
+  const take = async (c, band) => { const p = await ask(keep, { n: c.n, band }).catch(() => null); if (p) (live.kept[c.n] ??= []).push(p); };
   say('Photographing the live drawing');
   /* The opening of a scene (a fade, a camera flying in) plays first, without being drawn */
   await ask(visit, { y: 0, settle: 5000, draw: false }); let cost = 0, soft = false;
-  if (bands.length) {
-    let a = Date.now(); cost = await ask(visit, { y: bands[0].y }); for (const c of pinned) await ask(keep, { n: c.n, band: 0 }); let each = Date.now() - a;
+  if (N) {
+    let a = Date.now(); cost = await ask(visit, { y: bands[0].y }); for (const c of pinned) await take(c, 0); let each = Date.now() - a;
     const once = cost > 700;
     /* Extremely slow: the first screen is sharp, the rest is drawn with fewer dots */
-    if (cost > 1800 && bands.length > 1) { await ask(soften, { on: true }); a = Date.now(); await ask(visit, { y: bands[1].y, once }); for (const c of pinned) await ask(keep, { n: c.n, band: 1 }); each = Date.now() - a; soft = true; }
+    if (cost > 1500 && N > 1) { await ask(soften, { on: true }); a = Date.now(); await ask(visit, { y: bands[1].y, once }); for (const c of pinned) await take(c, 1); each = Date.now() - a; soft = true; }
     /* Too slow for every stop? Then visit fewer, evenly spread */
-    const can = Math.max(2, Math.floor(Math.min(T * .55, left() - T * .3) / (once && !soft ? each * .6 : each))), N = bands.length, go = N <= can ? bands.map((_, i) => i) : [...new Set(Array.from({ length: can }, (_, i) => Math.round(i * (N - 1) / (can - 1))))];
+    const can = Math.max(2, Math.floor(Math.min(T * .6, left() - T * .3) / (once && !soft ? each * .6 : each))), go = N <= can ? bands.map((_, i) => i) : [...new Set(Array.from({ length: can }, (_, i) => Math.round(i * (N - 1) / (can - 1))))];
     for (const i of go.slice(1)) {
-      if (soft && i === 1) continue; if (left() < T * .3) break;
+      if (soft && i === 1) continue; if (left() < T * .25) break;
       say(`Photographing the live drawing: stop ${go.indexOf(i) + 1} of ${go.length}`);
-      await ask(visit, { y: bands[i].y, once }); for (const c of pinned) await ask(keep, { n: c.n, band: i });
+      await ask(visit, { y: bands[i].y, once }); for (const c of pinned) await take(c, i);
     }
   }
-  for (const c of own) { if (left() < T * .25) break; cost = Math.max(cost, await ask(visit, { y: beside(c), settle: 600 })); await ask(keep, { n: c.n, band: 0 }); }
-  const pics = []; for (const c of list) { const p = await ask(join, { n: c.n, maxH: MAX_H, bands: c.pin ? bands : null, free: c.pin === 'fixed' }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, ...p }); }
-  run.live = { pics, clips: [] };
+  for (const c of own) { if (left() < T * .25) break; cost = Math.max(cost, await ask(visit, { y: beside(c), settle: 600 })); await take(c, 0); }
   /* Films. The first screen matters most, then the drawings with a place of their own, then the rest of the way down */
-  if (!await ask(async () => { await window.__tdClock.step(16, false); return window.__tdClock.busy; })) return;
-  const seen = c => pics.find(p => p.n === c.n)?.src, main = pinned.filter(seen), todo = [...main.map(c => [c, bands[0].y]), ...own.filter(seen).map(c => [c, beside(c)]), ...bands.slice(1).flatMap(d => main.slice(0, 1).map(c => [c, d.y]))].slice(0, ONLINE ? 3 : 8);
-  if (cost > 120 && !soft && todo.length) { await ask(soften, { on: true }); }
-  for (const [c, y] of todo) {
-    if (left() < 3000) break;
-    say(`Filming the live drawing${todo.length > 1 ? `: ${run.live.clips.length + 1} of ${todo.length}` : ''}`);
-    const slow = await ask(visit, { y, settle: 900, once: cost > 700 }), count = Math.min(28, Math.floor(left() / Math.max(1, slow * 1.15))); if (count < 9) break;
-    const fps = count >= 22 ? 10 : 8, f = await ask(film, { n: c.n, count, fps, wide: ONLINE ? 480 : 640 }); if (!f || f.H < 10) continue;
-    while (await ask(shootFilm, { ms: 1500 }) < count);
-    const got = await ask(endFilm).catch(() => null); if (!got || got.still) continue;
-    const file = `clip-${run.live.clips.length}.webp`; await writeFile(path.join(dir, file), Buffer.from(got.src.split(',')[1], 'base64'));
-    run.live.clips.push({ file, x: Math.round(f.left), y: Math.round(f.top), w: Math.round(f.W), h: Math.round(f.H), fw: f.w, fh: f.h, cols: f.cols, n: got.n, fps, pin: !!c.pin });
+  if (await ask(async () => { await window.__tdClock.step(34, false); return window.__tdClock.busy; })) {
+    const main = pinned.filter(c => live.kept[c.n]), todo = [...main.map(c => [c, 0]), ...own.filter(c => live.kept[c.n]).map(c => [c, -1]), ...bands.slice(1).flatMap((_, i) => main.slice(0, 1).map(c => [c, i + 1]))].slice(0, ONLINE ? 3 : 8);
+    if (cost > 120 && !soft && todo.length) await ask(soften, { on: true });
+    for (const [c, i] of todo) {
+      if (left() < 3000) break;
+      say(`Filming the live drawing${todo.length > 1 ? `: ${live.clips.length + 1} of ${todo.length}` : ''}`);
+      const slow = await ask(visit, { y: i < 0 ? beside(c) : bands[i].y, settle: 900, once: cost > 700 }), count = Math.min(28, Math.floor(left() / Math.max(1, slow * 1.15))); if (count < 9) break;
+      const fps = count >= 22 ? 10 : 8, f = await ask(film, { n: c.n, count, fps, wide: ONLINE ? 480 : 640 }); if (!f || f.H < 10) continue;
+      while (await ask(shootFilm, { ms: 1500 }) < count && left() > -4000);
+      const got = await ask(endFilm).catch(() => null); if (!got || got.still || got.n < 9) continue;
+      const file = `clip-${live.clips.length}.webp`; await writeFile(path.join(dir, file), Buffer.from(got.src.split(',')[1], 'base64'));
+      live.clips.push({ file, canvas: c.n, band: i, x: Math.round(f.left), y: 0, w: Math.round(f.W), h: Math.round(f.H), fw: f.w, fh: f.h, cols: f.cols, n: got.n, fps, pin: !!c.pin });
+    }
   }
-  console.log(`Live drawings: ${pics.filter(p => p.src).length} pictures, ${run.live.clips.length} films, ${Math.round(cost)} ms to draw one, ${Math.round((Date.now() - t0) / 1000)} s in all.`);
+  console.log(`Live drawings: ${Object.values(live.kept).flat().length} pictures, ${live.clips.length} films, ${Math.round(cost)} ms to draw one, ${Math.round((Date.now() - t0) / 1000)} s in all.`);
+}
+/* One view for each section, taken when that section fills the window. Very tall sections get several. */
+async function stops(ask, live) {
+  if (!await ask(inspect, { maxH: 1e6, bands: true })) return; const p = await ask(plan), bands = [];
+  p.bands.forEach((d, i) => { if (i) { d.a = p.bands[i - 1].b; } else d.a = 0; }); p.bands.at(-1).b = Math.max(p.bands.at(-1).b, p.full);
+  for (const [k, d] of p.bands.entries()) {
+    if (d.a > MAX_H - 40 || bands.length > 24) break; const n = d.tucked ? 1 : Math.max(1, Math.round((d.b - d.a) / 1000)), h = (d.b - d.a) / n; live.reach = d.ob;
+    for (let i = 0; i < n; i++) {
+      const a = d.a + h * i; if (a > MAX_H - 40) break;
+      /* A pinned section is looked at halfway through its runway; the very first screen as it opens */
+      const y = Math.round(Math.min(Math.max(0, d.tucked ? (k ? d.oa + (d.ob - d.oa - VIEW) * .45 : d.oa) : d.oa + h * i + (h - VIEW) / 2), Math.max(0, p.was - VIEW)));
+      bands.push({ a, b: Math.min(a + h, MAX_H), y, top: d.tucked ? d.a : Math.max(0, d.a + y - d.oa), join: i > 0 });
+    }
+  }
+  live.bands = bands; live.count = p.bands.length;
+}
+/* Give the page its final shape for the photos: no empty runways, and pictures in place of the live drawings */
+async function dress(page, run) {
+  const live = run.live; if (!live) return page.evaluate(settleIn, { pics: [] });
+  if (live.bands.length) { if (run.flat) await page.evaluate(inspect, { maxH: 1e6, bands: true }); await page.evaluate(tidy); await page.evaluate(() => document.querySelectorAll('[data-td-pin]').forEach(e => e.removeAttribute('data-td-pin'))); }
+  if (run.flat) await page.evaluate(giveBack, { kept: live.kept });
+  const pics = [];
+  for (const c of live.list) { const p = await page.evaluate(join, { n: c.n, maxH: MAX_H, bands: c.pin ? live.bands : null, free: c.pin === 'fixed' }).catch(() => null); if (p) pics.push({ n: c.n, pin: c.pin, live: c.live, painted: run.painted && c.live === 'webgl', ...p }); }
+  for (const k of live.clips) k.y = Math.round(k.band >= 0 ? live.bands[k.band].top : pics.find(p => p.n === k.canvas)?.y || 0);
+  await page.evaluate(settleIn, { pics });
+  /* Sections further down may have asked for their pictures only just now */
+  await page.evaluate(async max => { const t = Date.now(); while (Date.now() - t < 3000 && [...document.images].some(i => !i.complete && i.getBoundingClientRect().top + scrollY < max)) await new Promise(r => setTimeout(r, 150)); }, MAX_H);
 }
 
 /* The second visit. The first one asks for less motion, so nothing blurs in the photos; some sites then leave their animations out. */

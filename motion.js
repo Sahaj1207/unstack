@@ -48,7 +48,7 @@ export const gather = `(() => { ${WHERE}
   for (const [e, runs] of log.tracks) for (const run of runs) {
     if (run.length < 3) continue; const t0 = run[0][0], t1 = run.end || run.at(-1)[0], ms = t1 - t0; if (ms < 60) continue;
     /* Tied to the scroll: it changes only right after the page has moved, and rests in between */
-    const after = run.slice(1).filter(([t]) => log.scrolls.some(s => t >= s - 2 && t - s < 45)).length, scrub = t0 > opened - 300 && ms > 300 && after > (run.length - 1) * .8 && run.length < ms / 60;
+    const after = run.slice(1).filter(([t]) => log.scrolls.some(s => t >= s - 2 && t - s < 45)).length, scrub = t0 > opened - 300 && ms > 150 && after > (run.length - 1) * .8 && run.length < ms / 60;
     const loop = !scrub && end - t1 < 500 && ms > 2500, cut = loop ? run.filter(([t]) => t - t0 < 3000) : [...run], len = cut.at(-1)[0] - t0, pick = [], N = Math.min(9, cut.length);
     for (let i = 0; i < N; i++) { const want = t0 + len * i / (N - 1); let b = cut[0]; for (const s of cut) if (Math.abs(s[0] - want) < Math.abs(b[0] - want)) b = s; pick.push({ offset: i / (N - 1), ...Object.fromEntries(Object.entries(b[1]).map(([k, v]) => [kebab(k), v])) }); }
     put(e, { on: scrub ? 'scrub' : t0 > opened ? 'scroll' : 'script', ms: scrub ? 1200 : Math.round(len), ease: 'linear', loop, back: false, start: t0, frames: pick });
@@ -64,7 +64,7 @@ export const gather = `(() => { ${WHERE}
 /* Back on the first visit's page: hand every movement to the part it belongs to. Uses the words that deep.js already has. */
 export const place = `(list => { ${WHERE}
   const say = window.__tdTell; if (!say) return {}; const at = new Map(), res = {}; for (const e of document.body.querySelectorAll('*')) if (!mine(e)) at.set(where(e), e);
-  const text = e => (e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 24), KEEP = /^(opacity|transform|translate|scale|rotate|filter|background-color|color|border-color|box-shadow|clip-path|width|height|letter-spacing)$/, groups = new Map();
+  const text = e => (e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 24), KEEP = /^(opacity|transform|translate|scale|rotate|filter|background-color|color|border-color|box-shadow|clip-path|width|height|letter-spacing|background-size|background-position|stroke-dashoffset)$/, groups = new Map();
   for (const m of list) {
     /* The very same element, or the closest one around it that both visits share */
     let path = m.at, e = at.get(path), inside = false; if (e && m.text && text(e) && text(e) !== m.text) e = null; while (!e && path.includes('/')) { path = path.slice(0, path.lastIndexOf('/')); e = at.get(path); inside = true; }
